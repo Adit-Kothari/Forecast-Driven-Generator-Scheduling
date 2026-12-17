@@ -1,0 +1,16 @@
+variable,unit
+time,iso8601
+temperature_2m,°C
+relative_humidity_2m,%
+dew_point_2m,°C
+precipitation,mm
+cloud_cover,%
+cloud_cover_low,%
+cloud_cover_mid,%
+cloud_cover_high,%
+surface_pressure,hPa
+wind_speed_10m,km/h
+wind_direction_10m,°
+shortwave_radiation,W/m²
+direct_radiation,W/m²
+diffuse_radiation,W/m²
