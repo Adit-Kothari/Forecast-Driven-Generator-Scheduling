@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+# processed data is rebuilt by src/build_master_dataset.py
+data/processed/*.csv
+!data/processed/satellite_correction_factors.csv

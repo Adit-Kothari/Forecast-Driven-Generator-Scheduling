@@ -14,15 +14,15 @@ of the 13 diesel generators to run during grid outages, saving diesel safely.
 
 ## Data sources
 
-All data was downloaded on 17 Dec 2026 for BITS Pilani, Pilani campus
+Data was downloaded on 17-18 Dec 2026 for BITS Pilani, Pilani campus
 (28.3639 N, 75.5870 E; coordinates from Wikipedia).
 
 ### 1. NASA POWER: hourly sunlight and temperature
-- Files: data/raw/nasa_power_pilani_2022.csv ... nasa_power_pilani_2025.csv
+- Files: data/raw/nasa_power_pilani_2001.csv ... nasa_power_pilani_2025.csv
 - Provider: NASA Langley Research Center, POWER Project (Prediction Of Worldwide Energy Resources)
 - Service: POWER Hourly API, https://power.larc.nasa.gov/api/temporal/hourly/point
 - API documentation: https://power.larc.nasa.gov/docs/services/api/temporal/hourly/
-- Request: community=RE, time-standard=LST, format=JSON, 1 Jan 2022 to 31 Dec 2025
+- Request: community=RE, time-standard=LST, format=JSON, 1 Jan 2001 to 31 Dec 2025
 - Columns:
   - ALLSKY_SFC_SW_DWN  all-sky sunlight on a flat surface (GHI), W/m2
   - CLRSKY_SFC_SW_DWN  clear-sky sunlight on a flat surface, W/m2
@@ -35,12 +35,12 @@ All data was downloaded on 17 Dec 2026 for BITS Pilani, Pilani campus
   full POWER reference text given on the referencing page.)
 
 ### 2. Open-Meteo: hourly weather (reanalysis)
-- Files: data/raw/openmeteo_weather_pilani_2022.csv ... openmeteo_weather_pilani_2025.csv,
+- Files: data/raw/openmeteo_weather_pilani_2017.csv ... openmeteo_weather_pilani_2025.csv,
   units in data/raw/openmeteo_weather_units.csv
 - Provider: Open-Meteo.com, Historical Weather API
 - Service: https://archive-api.open-meteo.com/v1/archive
 - API documentation: https://open-meteo.com/en/docs/historical-weather-api
-- Request: timezone=Asia/Kolkata, 1 Jan 2022 to 31 Dec 2025, default "best match" model
+- Request: timezone=Asia/Kolkata, 1 Jan 2017 to 31 Dec 2025, default "best match" model
 - Columns: temperature_2m, relative_humidity_2m, dew_point_2m, precipitation, cloud_cover,
   cloud_cover_low, cloud_cover_mid, cloud_cover_high, surface_pressure, wind_speed_10m,
   wind_direction_10m, shortwave_radiation, direct_radiation, diffuse_radiation
@@ -54,6 +54,42 @@ All data was downloaded on 17 Dec 2026 for BITS Pilani, Pilani campus
   Hersbach, H. et al. (2020). The ERA5 global reanalysis. Quarterly Journal of the
   Royal Meteorological Society, 146(730), 1999-2049. https://doi.org/10.1002/qj.3803
 
+### 3. NREL NSRDB: 15-minute sunlight and weather, 2017-2019
+- Files: data/raw/nsrdb_iodc_pilani_2017_15min.csv ... nsrdb_iodc_pilani_2019_15min.csv,
+  site information in data/raw/nsrdb_iodc_site_info.txt
+- Provider: National Renewable Energy Laboratory (NREL), National Solar Radiation Database
+- Dataset: METEOSAT IODC Region, Physical Solar Model v3, 4 km grid, 15-minute steps
+- Service: https://developer.nlr.gov/api/nsrdb/v2/solar/msg-iodc-download (free API key)
+- Coverage: 2017-2019 only. Checked with src/probe_nsrdb_years.py on 18 Dec 2026:
+  2020-2025 are not offered, and the Himawari dataset has no data for Pilani.
+- Columns (21): GHI, DNI, DHI and clear-sky versions, temperature, dew point, relative
+  humidity, pressure, wind speed and direction, cloud type, aerosol optical depth,
+  precipitable water, ozone, surface albedo, solar zenith angle, fill flag, and others
+- Time: requested in UTC, converted to IST; each row starts its 15-minute period
+- About 8% of rows were gap-filled by NREL (Fill Flag not 0)
+- How to cite: Habte, A. et al. (2021). Estimating Surface Solar Irradiance Using
+  Meteosat-8 Satellite for India and Surrounding Regions (2017-2019). NREL/TP-5D00-77883.
+
+### 4. CAMS Radiation Service: 15-minute sunlight, 2020-2025
+- Files: data/raw/cams_pilani_2020_15min.csv ... cams_pilani_2025_15min.csv
+- Provider: Copernicus Atmosphere Monitoring Service (CAMS), via the SoDa service
+  (https://www.soda-pro.com, free account), downloaded with pvlib.iotools.get_cams
+- Columns: ghi, bhi, dhi, dni (all-sky), their clear-sky versions, top-of-atmosphere
+  ghi_extra, and Reliability (share of valid satellite data in the period)
+- Units: average W/m2 over each 15 minutes
+- Time: requested in UTC, converted to IST; each row starts its 15-minute period
+- Pilani is near the edge of CAMS coverage. Compared with NASA POWER (2022-2025), daily
+  totals correlate at 0.95 but CAMS reads about 5% lower.
+
+## Processed data (made by src/build_master_dataset.py, not stored on GitHub)
+- data/processed/pilani_15min.csv: NSRDB (2017-2019) + CAMS (2020-2025) sunlight,
+  every 15 min, scaled to NASA POWER level month by month
+- data/processed/satellite_correction_factors.csv: the monthly scaling factors
+- data/processed/pilani_hourly.csv: one row per IST hour, 2001-2025: NASA sunlight and
+  temperature, corrected satellite sunlight with its within-hour min/max/spread, Open-Meteo
+  weather, and the clear-sky index (actual / clear-sky sunlight)
+- All rows are labelled by the start of their period in IST (row 12:00 = 12:00-13:00).
+
 ### Not yet downloaded
 - Campus load: I-BLEND, IIIT-Delhi (https://www.nature.com/articles/sdata201915)
 - Archived weather forecasts: Open-Meteo Historical Forecast API
@@ -64,6 +100,13 @@ All data was downloaded on 17 Dec 2026 for BITS Pilani, Pilani campus
     cd D:\sop-generator
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
     .venv\Scripts\Activate.ps1
-    python src\fetch_nasa_power.py
+    python src\fetch_nasa_power.py         # 2001-2025, hourly
+    python src\fetch_weather.py            # 2017-2025, hourly
+    $env:NSRDB_API_KEY = "your-key"; $env:NSRDB_EMAIL = "your-email"
+    python src\fetch_nsrdb_15min.py        # 2017-2019, 15 min
+    $env:SODA_EMAIL = "your-email"
+    python src\fetch_cams_15min.py         # 2020-2025, 15 min
+    python src\build_master_dataset.py     # builds data/processed
     python src\plot_solar_days.py
-    python src\fetch_weather.py
+
+Never put API keys in code, files or commits: set them only in the PowerShell window.
