@@ -1,4 +1,4 @@
-"""
+r"""
 Download 15-minute solar and weather data for BITS Pilani from NREL's National Solar
 Radiation Database (NSRDB), METEOSAT IODC region (India), PSM v3, 4 km grid.
 

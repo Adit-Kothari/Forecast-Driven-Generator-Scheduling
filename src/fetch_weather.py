@@ -1,4 +1,4 @@
-"""
+r"""
 Download hourly weather for BITS Pilani from the Open-Meteo Historical Weather API
 (ERA5-based reanalysis), for the same years as the NASA POWER sunlight data.
 

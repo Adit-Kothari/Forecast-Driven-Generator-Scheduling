@@ -1,4 +1,4 @@
-"""
+r"""
 Download hourly solar irradiance and temperature for BITS Pilani from NASA POWER.
 
 Run from the project folder:  python src\fetch_nasa_power.py

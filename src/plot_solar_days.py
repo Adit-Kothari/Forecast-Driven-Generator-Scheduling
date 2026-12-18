@@ -1,4 +1,4 @@
-"""
+r"""
 Plot sunlight at BITS Pilani on three typical days: summer, monsoon and winter.
 
 Run after fetch_nasa_power.py:  python src\plot_solar_days.py

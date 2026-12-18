@@ -1,4 +1,4 @@
-"""
+r"""
 Download 15-minute solar radiation for BITS Pilani, 2020-2025, from the CAMS Radiation
 Service (Copernicus Atmosphere Monitoring Service), through pvlib.
 
