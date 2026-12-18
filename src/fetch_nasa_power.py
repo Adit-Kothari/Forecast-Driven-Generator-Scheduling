@@ -17,7 +17,7 @@ LAT, LON = 28.3639, 75.5870
 # T2M               = air temperature at 2 m, deg C
 PARAMS = "ALLSKY_SFC_SW_DWN,CLRSKY_SFC_SW_DWN,T2M"
 URL = "https://power.larc.nasa.gov/api/temporal/hourly/point"
-YEARS = [2022, 2023, 2024, 2025]
+YEARS = list(range(2001, 2026))   # NASA POWER hourly data starts in 2001
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"

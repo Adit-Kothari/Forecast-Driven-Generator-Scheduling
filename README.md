@@ -61,7 +61,7 @@ All data was downloaded on 17 Dec 2026 for BITS Pilani, Pilani campus
 - Generator fuel data: 500 kVA data sheet; placeholder model from the HOMER Pro manual
 
 ## How to run
-    cd "D:\SOP 3-2"
+    cd D:\sop-generator
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
     .venv\Scripts\Activate.ps1
     python src\fetch_nasa_power.py

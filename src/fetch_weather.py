@@ -13,7 +13,7 @@ import requests
 
 LAT, LON = 28.3639, 75.5870
 URL = "https://archive-api.open-meteo.com/v1/archive"
-YEARS = [2022, 2023, 2024, 2025]
+YEARS = list(range(2017, 2026))   # from 2017 the 'best match' uses the 9 km ECMWF IFS analysis
 
 VARIABLES = [
     "temperature_2m",         # air temperature, deg C
