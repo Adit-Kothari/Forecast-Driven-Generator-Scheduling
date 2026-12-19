@@ -2,12 +2,17 @@
 
 SOP project (Sem II, 2026-27), proposed guide: Prof. H. D. Mathur.
 
-Goal: use machine learning forecasts of campus load and solar output to decide how many
-of the 13 diesel generators to run during grid outages, saving diesel safely.
+Long-term goal: use machine learning forecasts of campus load and solar output to decide
+how many of the 13 diesel generators to run during grid outages, saving diesel safely.
+
+Current stage: **forecasting the energy the 1 MW rooftop solar plant will produce**,
+1-4 hours ahead, from satellite and weather data (see "Solar energy forecast model" below).
+To run it, jump to "Full setup guide".
 
 ## Folders
 - data/raw        downloaded data, never edited by hand
 - data/processed  cleaned hourly tables made by scripts
+- models          trained forecast models
 - src             Python scripts
 - notebooks       exploration
 - reports         plots and write-ups
@@ -84,62 +89,241 @@ Data was downloaded on 17-18 Dec 2026 for BITS Pilani, Pilani campus
 ## Processed data (made by src/build_master_dataset.py, not stored on GitHub)
 - data/processed/pilani_15min.csv: NSRDB (2017-2019) + CAMS (2020-2025) sunlight,
   every 15 min, scaled to NASA POWER level month by month
-- data/processed/satellite_correction_factors.csv: the monthly scaling factors
+- data/processed/satellite_correction_factors.csv: the monthly scaling factors (kept on GitHub)
 - data/processed/pilani_hourly.csv: one row per IST hour, 2001-2025: NASA sunlight and
   temperature, corrected satellite sunlight with its within-hour min/max/spread, Open-Meteo
   weather, and the clear-sky index (actual / clear-sky sunlight)
 - All rows are labelled by the start of their period in IST (row 12:00 = 12:00-13:00).
 
+### Downloaded but not yet used by the model
+- data/raw/airquality_pilani_2022-2025.csv: dust and aerosol optical depth (CAMS global,
+  from Aug 2022), made by src/fetch_air_quality.py. Planned for the dust-storm features.
+
 ### Not yet downloaded
+- Archived weather forecasts (issued 1-3 days ahead, 2024-2025): run src/fetch_forecast_archive.py
 - Campus load: I-BLEND, IIIT-Delhi (https://www.nature.com/articles/sdata201915)
-- Archived weather forecasts: Open-Meteo Historical Forecast API
-  (https://open-meteo.com/en/docs/historical-forecast-api)
-- Generator fuel data: 500 kVA data sheet; placeholder model from the HOMER Pro manual
+- Campus plant data: panel tilt, panel data sheet and metered generation (from the estate office)
 
-## Set up on any computer (Windows, macOS or Linux)
-1. Install Python 3.10 or newer and Git.
-2. Get the code and create a virtual environment:
+---
 
-        git clone https://github.com/Adit-Kothari/forecast-driven-generator-scheduling.git
-        cd forecast-driven-generator-scheduling
-        python -m venv .venv
+# Solar energy forecast model (version 1)
 
-3. Activate it:
-   - Windows PowerShell: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` then `.venv\Scripts\Activate.ps1`
-   - macOS / Linux: `source .venv/bin/activate`
-4. Install the libraries: `pip install -r requirements.txt`
-5. Rebuild the processed data (raw data is already in the repository):
-   `python src/build_master_dataset.py`
-6. Use the forecast model (trained models are included in models/):
+## What it predicts
+For every hour of daylight, the energy (kWh) the 1 MW campus plant will produce
+**1, 2, 3 and 4 hours ahead**, with a **low-high range** that should contain the real value
+about 80% of the time.
 
-        python src/predict_forecast.py --issued "2025-07-10 10:00"
-        python src/train_forecast.py        # optional: retrain and re-test (about 3 minutes)
+## How it works
+1. **Clear-sky sunlight.** pvlib computes the sunlight a cloudless sky would give at Pilani
+   for every hour (Ineichen model with average haze). This depends only on the sun's
+   position, so it is known in advance.
+2. **Clear-sky index (CSI)** = actual sunlight / clear-sky sunlight. 1 means a clear sky,
+   0.3 means heavy cloud or dust. The model predicts the CSI, because it removes the daily
+   and seasonal sun cycle and leaves only the weather.
+3. **Inputs (features)**, all known at the time the forecast is made: the CSI now, 1 and 2 hours
+   ago, the same hour yesterday and the 3-hour average; how much the sunlight jumped around
+   inside the last hour (from 15-minute data); current weather (cloud cover, humidity,
+   temperature, wind, pressure and its 3-hour change, recent rain); and the hour and day of
+   year of the target time.
+4. **Models.** One set per horizon:
+   - LightGBM (gradient-boosted decision trees) for the main forecast
+   - LightGBM quantile models for the 10% and 90% values (the range)
+   - Ridge regression (a linear model) as a simple comparison
+5. **Calibrating the range.** The raw range held the true value only ~69% of the time, so it
+   is widened by an amount learned on 2024 data (conformalised quantile regression).
+6. **Energy.** forecast CSI x clear-sky sunlight = forecast sunlight (W/m2), then
+   energy (kWh) = 1000 kW x sunlight / 1000 x performance ratio (0.78) x 1 hour.
 
-Forward slashes in paths work on Windows too, so these commands are the same everywhere.
-Settings (site, plant size, performance ratio, years, model options) are in config.json.
+## Data split
+| Part | Years | Used for |
+|---|---|---|
+| Train | 2017-2023 | learning the model |
+| Validation | 2024 | choosing when to stop training, calibrating the range |
+| Test | 2025 | final score, never seen during training |
 
-## Forecast model (version 1)
-- Predicts the clear-sky index 1-4 hours ahead with LightGBM, then converts it to sunlight
-  and to energy (kWh per hour) for the 1 MW plant.
-- Clear-sky sunlight comes from pvlib (Ineichen model with average haze), so no future
-  information leaks into the inputs.
-- Gives a 10-90% range from quantile models, calibrated on 2024 (conformalised quantile
-  regression).
-- Trained on 2017-2023, tuned on 2024, tested on 2025. Results: reports/forecast_metrics.csv.
-- Not yet included: weather and dust forecasts as inputs, day-ahead horizon, tilted-panel
-  and temperature effects, live inputs. Energy uses an assumed performance ratio of 0.78.
+## Results on 2025 (daylight hours)
+| Hours ahead | LightGBM RMSE (W/m2) | Ridge RMSE | Smart persistence RMSE | LightGBM skill | Energy MAE (kWh/h) | Range coverage |
+|---|---|---|---|---|---|---|
+| 1 | 60.6 | 75.2 | 81.9 | 26% | 31 | 79.4% |
+| 2 | 81.8 | 95.7 | 121.2 | 33% | 44 | 78.5% |
+| 3 | 91.8 | 103.7 | 147.7 | 38% | 50 | 79.1% |
+| 4 | 97.7 | 107.5 | 163.4 | 40% | 54 | 78.9% |
 
-## How to run
-    cd D:\sop-generator
-    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-    .venv\Scripts\Activate.ps1
-    python src\fetch_nasa_power.py         # 2001-2025, hourly
-    python src\fetch_weather.py            # 2017-2025, hourly
-    $env:NSRDB_API_KEY = "your-key"; $env:NSRDB_EMAIL = "your-email"
-    python src\fetch_nsrdb_15min.py        # 2017-2019, 15 min
-    $env:SODA_EMAIL = "your-email"
-    python src\fetch_cams_15min.py         # 2020-2025, 15 min
-    python src\build_master_dataset.py     # builds data/processed
-    python src\plot_solar_days.py
+- **Smart persistence** = "the clear-sky index stays as it is now", the standard baseline.
+- **Skill** = 1 - (model RMSE / persistence RMSE). 0 means no better than the baseline.
+- **Coverage** = how often the real value fell inside the 10-90% range (target 80%).
+- Full numbers: reports/forecast_metrics.csv. Plots:
 
-Never put API keys in code, files or commits: set them only in the PowerShell window.
+![Skill by horizon](reports/forecast_skill_by_horizon.png)
+![Example week](reports/forecast_example_week.png)
+
+## Choices worth knowing
+- **No leakage.** An earlier version took clear-sky sunlight from the satellite files, which
+  already contains that hour's real dust. It was replaced by pvlib's clear-sky model. RMSE at
+  1 hour went from 57.6 to 60.6 W/m2, so part of the earlier score was not honest. A side
+  effect: dust now lowers the CSI, so dust storms are visible to the model.
+- **Portable model files.** LightGBM models are saved as text (.txt) and ridge models as
+  JSON, not pickle, so they load on any operating system and Python version.
+- **One settings file.** Site, plant size, performance ratio, years and model options are in
+  config.json. Change them there, not in the code.
+
+## Limits of version 1
+- "Actual" values are satellite estimates, not the plant's meter readings.
+- Energy uses sunlight on a flat surface and an assumed performance ratio of 0.78: no panel
+  tilt or temperature effect yet.
+- No weather or dust forecasts as inputs yet, and no day-ahead forecast.
+- Works on historical data; a live pipeline is planned.
+
+## Next (version 2)
+- Add archived weather forecasts (Open-Meteo Previous Runs) and a day-ahead horizon
+- Add dust and aerosol features (May-June dust storms)
+- Detect rain, dust-storm and fog events
+- Tilted-panel and temperature-corrected energy with pvlib
+- Live forecasts from fetch_live_forecast.py and fetch_air_quality.py --live
+
+---
+
+# Full setup guide (Windows, macOS and Linux)
+
+The commands differ only in how you start Python and activate the virtual environment.
+Everything after step 4 is the same on all three systems.
+
+## Step 1: Install Python and Git
+Use **Python 3.10 to 3.13** (tested on 3.10). Very new versions sometimes do not yet have
+ready-made LightGBM packages; if `pip install` fails for that reason, install Python 3.12.
+
+**Windows**
+1. Python: download from https://www.python.org/downloads/ and, in the installer, tick
+   **"Add python.exe to PATH"**.
+2. Git: https://git-scm.com/download/win (default options are fine).
+3. Check in PowerShell: `python --version` and `git --version`
+
+**macOS**
+1. Install Homebrew if you do not have it: https://brew.sh
+2. In Terminal: `brew install python@3.12 git libomp`
+   (LightGBM needs `libomp` on macOS; without it, importing lightgbm fails.)
+3. Check: `python3 --version` and `git --version`
+
+**Linux (Ubuntu / Debian)**
+1. In a terminal: `sudo apt update && sudo apt install python3 python3-venv python3-pip git`
+2. Check: `python3 --version` and `git --version`
+
+## Step 2: Get the code
+Same on all systems:
+
+```
+git clone https://github.com/Adit-Kothari/forecast-driven-generator-scheduling.git
+cd forecast-driven-generator-scheduling
+```
+
+## Step 3: Create a virtual environment
+A virtual environment (.venv) keeps this project's libraries separate from the rest of
+the computer. Create it once:
+
+| System | Command |
+|---|---|
+| Windows | `python -m venv .venv` |
+| macOS / Linux | `python3 -m venv .venv` |
+
+## Step 4: Activate it (every time you open a new terminal)
+
+| System / terminal | Command |
+|---|---|
+| Windows PowerShell | `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` then `.venv\Scripts\Activate.ps1` |
+| Windows Command Prompt | `.venv\Scripts\activate.bat` |
+| macOS / Linux | `source .venv/bin/activate` |
+
+You will see `(.venv)` at the start of the prompt. After this, **`python` means the
+project's Python on every system** (also on macOS and Linux). To leave: `deactivate`.
+
+## Step 5: Install the libraries
+```
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+Check: `python -c "import pandas, lightgbm, pvlib; print('ok')"`
+
+## Step 6: Build the processed data
+The raw data is already in data/raw, so no download or API key is needed:
+```
+python src/build_master_dataset.py
+```
+This creates data/processed/pilani_hourly.csv and pilani_15min.csv.
+
+## Step 7: Make a forecast
+The trained models are already in models/:
+```
+python src/predict_forecast.py --issued "2025-07-10 10:00"
+```
+`--issued` is the hour (IST) at which the forecast is made; leave it out to use the latest
+hour in the data. The output lists the low, middle and high energy for the next 4 hours,
+and the actual value when it is known. At night it prints "night: no solar energy".
+
+## Step 8 (optional): Retrain and re-test
+```
+python src/train_forecast.py
+```
+Takes about 3 minutes. It rewrites models/, reports/forecast_metrics.csv and the two plots.
+
+Forward slashes in paths (`src/predict_forecast.py`) work on Windows too.
+
+---
+
+# Downloading the data again (optional)
+Only needed to refresh or extend the raw data. Run with the virtual environment active.
+
+| Script | What it downloads | Key needed |
+|---|---|---|
+| `python src/fetch_nasa_power.py` | NASA POWER hourly sunlight and temperature, 2001-2025 | none |
+| `python src/fetch_weather.py` | Open-Meteo hourly weather, 2017-2025 | none |
+| `python src/fetch_nsrdb_15min.py` | NREL NSRDB 15-min sunlight, 2017-2019 | NSRDB_API_KEY, NSRDB_EMAIL |
+| `python src/fetch_cams_15min.py` | CAMS 15-min sunlight, 2020-2025 (`--test` downloads one month) | SODA_EMAIL |
+| `python src/fetch_air_quality.py` | dust and aerosol, Aug 2022-2025 (`--live` = next 5 days) | none |
+| `python src/fetch_forecast_archive.py` | archived weather forecasts, 2024-2025 | none |
+| `python src/fetch_live_forecast.py` | today's weather forecast, saved to data/live | none |
+| `python src/probe_nsrdb_years.py` | checks which NSRDB years exist | NSRDB_API_KEY, NSRDB_EMAIL |
+
+Then rebuild: `python src/build_master_dataset.py`
+
+## Setting keys safely
+Keys are read from environment variables. Set them in the terminal for that session only:
+
+| Terminal | Command |
+|---|---|
+| Windows PowerShell | `$env:NSRDB_API_KEY = "your-key"` |
+| Windows Command Prompt | `set NSRDB_API_KEY=your-key` |
+| macOS / Linux | `export NSRDB_API_KEY="your-key"` |
+
+Get the keys from https://developer.nrel.gov/signup/ (NSRDB) and https://www.soda-pro.com
+(free account, used as SODA_EMAIL). **Never put keys in code, files, commits or chat.**
+
+---
+
+# Project structure
+```
+config.json               all settings (site, plant, years, model options)
+requirements.txt          Python libraries
+data/raw/                 downloaded data, never edited by hand
+data/processed/           tables built by build_master_dataset.py
+data/live/                live forecasts (not on GitHub)
+models/                   trained models (.txt, .json) and model_info.json
+reports/                  metrics and plots
+src/forecast_lib.py       shared code: features, clear-sky, baselines, scores, energy
+src/train_forecast.py     trains and tests the models
+src/predict_forecast.py   makes a forecast from the saved models
+src/build_master_dataset.py  merges and aligns all data sources
+src/fetch_*.py            download scripts
+```
+
+# Troubleshooting
+| Problem | Fix |
+|---|---|
+| Windows: "running scripts is disabled on this system" | Run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that PowerShell window, then activate again |
+| `python` not found (Windows) | Reinstall Python with "Add python.exe to PATH" ticked, or use `py` instead of `python` |
+| `python` not found (macOS / Linux) | Use `python3` before activating; after activating, `python` works |
+| Linux: "ensurepip is not available" | `sudo apt install python3-venv`, then create the venv again |
+| macOS: "Library not loaded: libomp.dylib" | `brew install libomp` |
+| `pip install` cannot find lightgbm | Your Python is too new; install Python 3.12 and recreate .venv |
+| `FileNotFoundError: data/processed/pilani_hourly.csv` | Run `python src/build_master_dataset.py` first |
+| `ModuleNotFoundError` | The virtual environment is not active; run the activate command (step 4) |
+| Project folder moved or renamed | Delete .venv and repeat steps 3-5 (a venv cannot be moved) |
