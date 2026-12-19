@@ -1,0 +1,198 @@
+{
+  "models": {
+    "h1": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 456,
+      "range_calibration_delta": 0.013864292771659816,
+      "lgbm_quantile_rounds": {
+        "0.1": 1366,
+        "0.5": 1181,
+        "0.9": 2501
+      }
+    },
+    "h2": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 592,
+      "range_calibration_delta": 0.016386633954122196,
+      "lgbm_quantile_rounds": {
+        "0.1": 578,
+        "0.5": 1156,
+        "0.9": 1778
+      }
+    },
+    "h3": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 382,
+      "range_calibration_delta": 0.02150526911665487,
+      "lgbm_quantile_rounds": {
+        "0.1": 346,
+        "0.5": 796,
+        "0.9": 1323
+      }
+    },
+    "h4": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 204,
+      "range_calibration_delta": 0.0222956178316164,
+      "lgbm_quantile_rounds": {
+        "0.1": 257,
+        "0.5": 707,
+        "0.9": 771
+      }
+    }
+  },
+  "trained_at": "2026-12-19T08:47:50",
+  "python": "3.10.12",
+  "lightgbm": "4.7.0",
+  "scikit_learn": "1.7.2",
+  "pandas": "2.3.3",
+  "config": {
+    "site": {
+      "name": "BITS Pilani",
+      "latitude": 28.3639,
+      "longitude": 75.587,
+      "altitude_m": 294,
+      "timezone": "Asia/Kolkata"
+    },
+    "plant": {
+      "capacity_kw": 1000,
+      "performance_ratio": 0.78,
+      "note": "performance_ratio is an assumption until campus data arrives"
+    },
+    "forecast": {
+      "horizons_hours": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "quantiles": [
+        0.1,
+        0.5,
+        0.9
+      ],
+      "min_clear_sky_wm2": 50
+    },
+    "split": {
+      "train_first_year": 2017,
+      "train_last_year": 2023,
+      "valid_year": 2024,
+      "test_year": 2025
+    },
+    "lightgbm": {
+      "learning_rate": 0.03,
+      "num_leaves": 31,
+      "min_data_in_leaf": 50,
+      "feature_fraction": 0.8,
+      "bagging_fraction": 0.8,
+      "bagging_freq": 1,
+      "lambda_l2": 1.0,
+      "num_boost_round": 3000,
+      "early_stopping_rounds": 100,
+      "seed": 42
+    },
+    "ridge": {
+      "alpha": 1.0
+    }
+  }
+}

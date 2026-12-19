@@ -5,3 +5,7 @@ __pycache__/
 # processed data is rebuilt by src/build_master_dataset.py
 data/processed/*.csv
 !data/processed/satellite_correction_factors.csv
+# live forecasts pile up hourly; keep them local
+data/live/*.csv
+# large per-forecast output, rebuilt by src/train_forecast.py
+reports/forecast_test_predictions.csv

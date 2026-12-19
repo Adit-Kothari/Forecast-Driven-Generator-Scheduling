@@ -96,6 +96,39 @@ Data was downloaded on 17-18 Dec 2026 for BITS Pilani, Pilani campus
   (https://open-meteo.com/en/docs/historical-forecast-api)
 - Generator fuel data: 500 kVA data sheet; placeholder model from the HOMER Pro manual
 
+## Set up on any computer (Windows, macOS or Linux)
+1. Install Python 3.10 or newer and Git.
+2. Get the code and create a virtual environment:
+
+        git clone https://github.com/Adit-Kothari/forecast-driven-generator-scheduling.git
+        cd forecast-driven-generator-scheduling
+        python -m venv .venv
+
+3. Activate it:
+   - Windows PowerShell: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` then `.venv\Scripts\Activate.ps1`
+   - macOS / Linux: `source .venv/bin/activate`
+4. Install the libraries: `pip install -r requirements.txt`
+5. Rebuild the processed data (raw data is already in the repository):
+   `python src/build_master_dataset.py`
+6. Use the forecast model (trained models are included in models/):
+
+        python src/predict_forecast.py --issued "2025-07-10 10:00"
+        python src/train_forecast.py        # optional: retrain and re-test (about 3 minutes)
+
+Forward slashes in paths work on Windows too, so these commands are the same everywhere.
+Settings (site, plant size, performance ratio, years, model options) are in config.json.
+
+## Forecast model (version 1)
+- Predicts the clear-sky index 1-4 hours ahead with LightGBM, then converts it to sunlight
+  and to energy (kWh per hour) for the 1 MW plant.
+- Clear-sky sunlight comes from pvlib (Ineichen model with average haze), so no future
+  information leaks into the inputs.
+- Gives a 10-90% range from quantile models, calibrated on 2024 (conformalised quantile
+  regression).
+- Trained on 2017-2023, tuned on 2024, tested on 2025. Results: reports/forecast_metrics.csv.
+- Not yet included: weather and dust forecasts as inputs, day-ahead horizon, tilted-panel
+  and temperature effects, live inputs. Energy uses an assumed performance ratio of 0.78.
+
 ## How to run
     cd D:\sop-generator
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
