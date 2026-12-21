@@ -201,7 +201,8 @@ out at 0.51 against 0.87-0.95 for the rest).
 ```
 python src/test_accuracy.py                                    # today so far (live data)
 python src/test_accuracy.py --date 2026-12-20                  # one whole day
-python src/test_accuracy.py --date 2026-12-15 --to 2026-12-20  # several days (up to 31)
+python src/test_accuracy.py --date 2026-12-15 --to 2026-12-20  # several days
+python src/test_accuracy.py --year 2026                        # 1 Jan 2026 to today
 python src/test_accuracy.py --date 2025-07-10 --source stored  # stored data, no internet
 ```
 For every daylight hour of those days it makes the forecasts the model would have made 1-4
@@ -214,8 +215,12 @@ measured. It prints:
    (clear, hazy / partly cloudy, cloudy / dusty)
 3. hour by hour: the actual value and the forecasts made 1, 2, 3 and 4 hours earlier
 
-It saves reports/accuracy_<dates>.csv and reports/accuracy_<dates>.png. Live data needs
-internet and no key; older dates use Open-Meteo's archive of past forecasts automatically.
+For more than a week it shows accuracy by month and by type of day (clear, hazy, cloudy)
+instead of hour by hour, and downloads the data one month at a time.
+Saved in reports/accuracy/ (uploaded to GitHub): accuracy_<dates>.csv (every forecast with its actual value),
+accuracy_<dates>_daily.csv, accuracy_<dates>_monthly.csv and accuracy_<dates>.png.
+Live data needs internet and no key; older dates use Open-Meteo's archive of past forecasts.
+Check: `--year 2025 --source stored` reproduces the 2025 test results (1 h error 31.1 kWh).
 With --source stored, only 2024 and 2025 are a fair test (2017-2023 trained the model).
 (`src/live_backtest.py` is the older version of this: last 3 days only.)
 

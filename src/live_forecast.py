@@ -53,28 +53,32 @@ def get_json(url: str, params: dict) -> dict:
             time.sleep(5 * (attempt + 1))
 
 
-def fetch_satellite(cfg: dict, now: pd.Timestamp):
-    """Satellite sunlight at its own time step (10 or 15 min), labelled by period START in IST.
+def _sat_series(js: dict) -> pd.Series:
+    block = js.get("minutely_15") or js.get("hourly")
+    sat = pd.Series(block["shortwave_radiation"], index=pd.to_datetime(block["time"]), dtype=float)
+    return sat[~sat.index.duplicated()].sort_index()
 
-    Open-Meteo gives each value as the average over the PRECEDING step (value at 12:15 =
-    12:00-12:15), so labels are moved back by one step to match the training data.
+
+def fetch_satellite(cfg: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    """Satellite sunlight for whole days start..end: one row per hour, labelled by the hour's
+    START in IST, calibrated, with the within-hour min / max / spread like the training table.
+
+    Pilani is covered by two satellites, EUMETSAT IODC (a value every 15 min) and Himawari-9
+    (every 10 min), and Open-Meteo picks between them automatically, so the time step can
+    change within a download. Therefore:
+      - the hourly mean is Open-Meteo's own hourly value (average over the PRECEDING hour,
+        correct whatever the step), moved back one hour to label it by the hour's start;
+      - the native 10/15-minute values are used only for the spread within each hour. Each is
+        an average over the step before its time stamp, so it belongs to the hour that
+        contains (time stamp - 1 minute), whatever the step length.
     """
     s = cfg["site"]
     base = {"latitude": s["latitude"], "longitude": s["longitude"], "timezone": TZ,
             "hourly": "shortwave_radiation", "models": "satellite_radiation_seamless",
-            "temporal_resolution": "native"}
-    dated = {**base, "start_date": (now - pd.Timedelta(days=PAST_DAYS)).strftime("%Y-%m-%d"),
-             "end_date": now.strftime("%Y-%m-%d")}
-    try:
-        js = get_json(SAT_URL, dated)
-    except ValueError:                           # some endpoints want past_days instead of dates
-        js = get_json(SAT_URL, {**base, "past_days": PAST_DAYS, "forecast_days": 0})
-    block = js.get("minutely_15") or js.get("hourly")
-    sat = pd.Series(block["shortwave_radiation"], index=pd.to_datetime(block["time"]), dtype=float)
-    sat = sat[~sat.index.duplicated()].sort_index()
-    step = sat.index.to_series().diff().median()
-    sat.index = sat.index - step
-    return sat, step
+            "start_date": start.strftime("%Y-%m-%d"), "end_date": end.strftime("%Y-%m-%d")}
+    hourly = _sat_series(get_json(SAT_URL, base))
+    native = _sat_series(get_json(SAT_URL, {**base, "temporal_resolution": "native"}))
+    return satellite_hourly(hourly, native, live_factors())
 
 
 def fetch_weather(cfg: dict) -> pd.DataFrame:
@@ -92,11 +96,18 @@ def fetch_weather(cfg: dict) -> pd.DataFrame:
     return wx.rename(columns={"shortwave_radiation": "ghi_model"}).astype(float)
 
 
+_FACTORS = None
+
+
 def live_factors() -> dict:
     """Monthly factors that scale the live satellite to the NASA level used in training
     (made once by calibrate_live_satellite.py). Without them the factor is 1."""
+    global _FACTORS
+    if _FACTORS is not None:
+        return _FACTORS
     if not FACTORS_FILE.exists():
-        return {}
+        _FACTORS = {}
+        return _FACTORS
     f = pd.read_csv(FACTORS_FILE)
     # Guard: a month far from the others is a data problem in that month, not a real bias.
     # Use the median of all months for it instead.
@@ -106,21 +117,32 @@ def live_factors() -> dict:
         print(f"Calibration factor for month {int(r['month'])} ({r['factor']:.3f}) is far from the "
               f"median {med:.3f}; using the median.")
     f.loc[odd, "factor"] = med
-    return dict(zip(f["month"], f["factor"]))
+    _FACTORS = dict(zip(f["month"], f["factor"]))
+    return _FACTORS
 
 
-def satellite_hourly(sat: pd.Series, step: pd.Timedelta, factors: dict) -> pd.DataFrame:
-    """Hourly mean, min, max and spread of the satellite values, like the training table.
-    Hours with a missing step are left empty rather than averaged from part of the hour."""
-    corr = sat * sat.index.month.map(lambda m: factors.get(m, 1.0)).to_numpy()
-    g = corr.resample("h")
-    out = pd.DataFrame({"ghi_sat": g.mean(), "ghi_sat_min15": g.min(),
-                        "ghi_sat_max15": g.max(), "ghi_sat_std15": g.std()})
-    expected = max(1, round(pd.Timedelta("1h") / step))
-    out[g.count() < expected] = np.nan
-    if expected == 1:                                    # hourly only: no within-hour spread
-        out[["ghi_sat_min15", "ghi_sat_max15", "ghi_sat_std15"]] = np.nan
-    return out
+def satellite_hourly(hourly: pd.Series, native: pd.Series, factors: dict) -> pd.DataFrame:
+    """Hourly table from Open-Meteo's hourly values (end-labelled) and native 10/15-min values.
+    See fetch_satellite() for why the two are combined this way."""
+    def scale(values: pd.Series, period_start: pd.DatetimeIndex) -> pd.Series:
+        return values * period_start.month.map(lambda m: factors.get(m, 1.0)).to_numpy()
+
+    hourly = hourly.copy()
+    hourly.index = hourly.index - pd.Timedelta(hours=1)          # end label -> start label
+    hourly = scale(hourly, hourly.index)
+
+    native = native.dropna()
+    hour_of = (native.index - pd.Timedelta("1min")).floor("h")   # the hour each value belongs to
+    native = scale(native, hour_of)
+    g = native.groupby(hour_of)
+    spread = pd.DataFrame({"ghi_sat_min15": g.min(), "ghi_sat_max15": g.max(),
+                           "ghi_sat_std15": g.std(), "n_steps": g.size(), "native_mean": g.mean()})
+    spread.loc[spread["n_steps"] < 3, ["ghi_sat_min15", "ghi_sat_max15", "ghi_sat_std15", "native_mean"]] = np.nan
+
+    out = pd.DataFrame({"ghi_sat": hourly}).join(spread, how="outer")
+    # If the hourly value is missing but the native values cover the hour, use their mean
+    out["ghi_sat"] = out["ghi_sat"].fillna(out["native_mean"])
+    return out.drop(columns=["n_steps", "native_mean"])
 
 
 # -------------------------------------------------------------- hourly tables
@@ -128,10 +150,8 @@ def live_table(cfg: dict, now: pd.Timestamp):
     wx = fetch_weather(cfg)
     meta = {"mode": "live", "calibrated": FACTORS_FILE.exists()}
     try:
-        sat, step = fetch_satellite(cfg, now)
-        hourly = satellite_hourly(sat, step, live_factors())
-        meta.update(sky_source="satellite (Open-Meteo Satellite Radiation API)",
-                    satellite_step_min=int(step / pd.Timedelta("1min")))
+        hourly = fetch_satellite(cfg, now - pd.Timedelta(days=PAST_DAYS), now)
+        meta.update(sky_source="satellite (Open-Meteo Satellite Radiation API)", satellite_step_min=None)
     except Exception as e:                                 # keep the dashboard alive
         print(f"Satellite data unavailable ({e}); using the weather model's sunlight instead.")
         hourly = pd.DataFrame({"ghi_sat": wx["ghi_model"]})

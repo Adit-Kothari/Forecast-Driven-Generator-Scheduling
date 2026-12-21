@@ -29,7 +29,7 @@ Accuracy measures (per hour of daylight, energy of the 1 MW plant):
   in range   how often the actual value fell inside the 10-90% range (target about 80%)
   daily      sum of the hourly forecasts for a day vs the actual daily energy
 
-Output (reports/):
+Output (reports/accuracy/, uploaded to GitHub with the code):
   accuracy_<dates>.csv           every single forecast with its actual value
   accuracy_<dates>_daily.csv     one row per day (energy, sky type, daily error per horizon)
   accuracy_<dates>_monthly.csv   one row per month and horizon (all accuracy measures)
@@ -52,21 +52,6 @@ _STORED = None
 
 
 # ------------------------------------------------------------------ live data
-def fetch_satellite(cfg: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-    s = cfg["site"]
-    js = lf.get_json(lf.SAT_URL, {
-        "latitude": s["latitude"], "longitude": s["longitude"], "timezone": lf.TZ,
-        "hourly": "shortwave_radiation", "models": "satellite_radiation_seamless",
-        "temporal_resolution": "native",
-        "start_date": start.strftime("%Y-%m-%d"), "end_date": end.strftime("%Y-%m-%d")})
-    block = js.get("minutely_15") or js.get("hourly")
-    sat = pd.Series(block["shortwave_radiation"], index=pd.to_datetime(block["time"]), dtype=float)
-    sat = sat[~sat.index.duplicated()].sort_index()
-    step = sat.index.to_series().diff().median()
-    sat.index = sat.index - step                       # end-of-step label -> start label
-    return lf.satellite_hourly(sat, step, lf.live_factors())
-
-
 def fetch_weather(cfg: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
     """Hourly weather; the Forecast API keeps only recent months, so older dates come from
     the Historical Forecast API (same variables, stored model runs)."""
@@ -87,7 +72,7 @@ def fetch_weather(cfg: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataF
 
 def live_table(cfg: dict, first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
     start = first - pd.Timedelta(days=LEAD_DAYS)
-    return fetch_weather(cfg, start, last).join(fetch_satellite(cfg, start, last), how="left")
+    return fetch_weather(cfg, start, last).join(lf.fetch_satellite(cfg, start, last), how="left")
 
 
 def stored_table(first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
@@ -103,10 +88,13 @@ def test_period(first, last, source, cfg, info, boosters, now) -> pd.DataFrame:
     idx = pd.date_range(first - pd.Timedelta(days=LEAD_DAYS), last + pd.Timedelta(hours=23), freq="h")
     df = fl.add_clear_sky(df.reindex(idx), cfg)
     df.loc[df.index + pd.Timedelta(hours=1) > now, ["ghi_sat", "csi"]] = np.nan   # not finished yet
+    days = (df.index >= first) & (df.index < last + pd.Timedelta(days=1)) & (df.index + pd.Timedelta(hours=1) <= now)
+    daylight = days & (df["clear_ghi"] > cfg["forecast"]["min_clear_sky_wm2"])
+    coverage = (int((daylight & df["ghi_sat"].notna()).sum()), int(daylight.sum()))
     res = fl.hindcast(df, cfg, info, boosters)
-    if res.empty:
-        return res
-    return res[(res["target_ist"] >= first) & (res["target_ist"] < last + pd.Timedelta(days=1))]
+    if not res.empty:
+        res = res[(res["target_ist"] >= first) & (res["target_ist"] < last + pd.Timedelta(days=1))]
+    return res, coverage
 
 
 # -------------------------------------------------------------------- reports
@@ -257,15 +245,19 @@ def main():
     if args.source == "stored" and last.year <= 2023:
         print("Note: 2017-2023 trained the model, so these days are not a fair test.")
 
-    parts, failed = [], []
+    parts, failed, covered = [], [], [0, 0]
     start = first
     while start <= last:
         end = min(start + pd.Timedelta(days=CHUNK_DAYS - 1), last)
         try:
-            part = test_period(start, end, args.source, cfg, info, boosters, now)
+            part, (have, daylight) = test_period(start, end, args.source, cfg, info, boosters, now)
             parts.append(part)
+            covered[0] += have
+            covered[1] += daylight
+            tested = len(part[part["horizon_h"] == 1]) if len(part) else 0
             if first != last:
-                print(f"  {start:%d %b} - {end:%d %b %Y}: {len(part[part['horizon_h'] == 1]) if len(part) else 0} hours tested")
+                print(f"  {start:%d %b} - {end:%d %b %Y}: {tested} hours tested; "
+                      f"sunlight data for {have} of {daylight} daylight hours")
         except Exception as e:                       # keep going: one bad month should not stop a year
             failed.append(f"{start:%d %b} - {end:%d %b %Y}: {e}")
             print(f"  {start:%d %b} - {end:%d %b %Y}: FAILED ({e})")
@@ -281,6 +273,10 @@ def main():
     source = "live (Open-Meteo satellite + weather)" if args.source == "live" else "stored satellite data"
     calibrated = lf.FACTORS_FILE.exists() if args.source == "live" else True
     print(f"\nAccuracy test: {period}{partial} · {days} days with data")
+    if covered[1]:
+        share = 100 * covered[0] / covered[1]
+        print(f"Sunlight data found for {covered[0]} of {covered[1]} daylight hours ({share:.0f}%)"
+              + ("  <-- many hours missing: check the data source" if share < 90 else ""))
     print(f"Data: {source} · calibrated: {calibrated} · "
           f"plant {cfg['plant']['capacity_kw']} kW, performance ratio {cfg['plant']['performance_ratio']}")
 
@@ -310,16 +306,17 @@ def main():
             print(hour_by_hour(res).to_string(index=False))
 
     tag = first.strftime("%Y-%m-%d") + (f"_to_{last:%Y-%m-%d}" if last > first else "")
-    fl.REPORTS.mkdir(exist_ok=True)
-    res.round(1).to_csv(fl.REPORTS / f"accuracy_{tag}.csv", index=False)
-    daily.to_csv(fl.REPORTS / f"accuracy_{tag}_daily.csv", index=False)
-    monthly.to_csv(fl.REPORTS / f"accuracy_{tag}_monthly.csv", index=False)
+    out = fl.REPORTS / "accuracy"
+    out.mkdir(parents=True, exist_ok=True)
+    res.round({c: 1 for c in res.select_dtypes("number").columns}).to_csv(out / f"accuracy_{tag}.csv", index=False)
+    daily.to_csv(out / f"accuracy_{tag}_daily.csv", index=False)
+    monthly.to_csv(out / f"accuracy_{tag}_monthly.csv", index=False)
     title = f"Solar energy forecast vs actual, {period}{partial} · 1 MW plant, BITS Pilani"
     if days <= 7:
-        plot_hours(res, title, fl.REPORTS / f"accuracy_{tag}.png")
+        plot_hours(res, title, out / f"accuracy_{tag}.png")
     else:
-        plot_months(monthly, title, fl.REPORTS / f"accuracy_{tag}.png")
-    print(f"\nSaved in reports/: accuracy_{tag}.csv (every forecast), accuracy_{tag}_daily.csv, "
+        plot_months(monthly, title, out / f"accuracy_{tag}.png")
+    print(f"\nSaved in reports/accuracy/: accuracy_{tag}.csv (every forecast), accuracy_{tag}_daily.csv, "
           f"accuracy_{tag}_monthly.csv and accuracy_{tag}.png")
     if failed:
         print("Some periods could not be tested (no data or a download error):")

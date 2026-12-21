@@ -1,0 +1,4 @@
+date,hours,actual kWh,sky,forecast 1h kWh,diff 1h %,forecast 2h kWh,diff 2h %,forecast 3h kWh,diff 3h %,forecast 4h kWh,diff 4h %
+2026-01-10,6,1808.4,hazy / partly cloudy,1771.6,-2.0,1742.3,-3.7,1683.2,-6.9,1694.1,-6.3
+2026-01-11,6,1944.4,hazy / partly cloudy,1937.0,-0.4,1921.0,-1.2,1879.0,-3.4,1897.3,-2.4
+2026-01-12,5,1430.5,hazy / partly cloudy,1514.1,5.8,1623.4,13.5,1673.0,17.0,1756.0,22.8
