@@ -197,19 +197,30 @@ It saves models/live_satellite_factors.csv. A month whose factor is more than 15
 median of all months is treated as bad data and gets the median instead (2025 January came
 out at 0.51 against 0.87-0.95 for the rest).
 
-## Test the model on the last 3 days
+## Test the accuracy for a day or a range of days
 ```
-python src/live_backtest.py
+python src/test_accuracy.py                                    # today so far (live data)
+python src/test_accuracy.py --date 2026-12-20                  # one whole day
+python src/test_accuracy.py --date 2026-12-15 --to 2026-12-20  # several days (up to 31)
+python src/test_accuracy.py --date 2025-07-10 --source stored  # stored data, no internet
 ```
-Downloads the last 3 days of live satellite and weather data (no API key). For every daylight
-hour it makes the forecast that would have been made then, using only data up to that hour,
-and compares it with what the satellite saw afterwards (about 25-30 checks per horizon).
-Prints error, bias, skill against persistence and range coverage next to the 2025 test
-results, plus today's hours one by one. Saves reports/live_backtest.csv and
-reports/live_backtest.png. Offline: `python src/live_backtest.py --replay "2025-07-10 18:00"`.
+For every daylight hour of those days it makes the forecasts the model would have made 1-4
+hours earlier, using only data available then, and compares them with what the satellite
+measured. It prints:
+1. accuracy by hours ahead: average error (kWh), error % and accuracy % (100 - error %),
+   bias, skill against persistence, how often the actual value was inside the range, and the
+   2025 test error for comparison
+2. daily energy: the day's summed forecasts vs the actual energy, with a sky label
+   (clear, hazy / partly cloudy, cloudy / dusty)
+3. hour by hour: the actual value and the forecasts made 1, 2, 3 and 4 hours earlier
+
+It saves reports/accuracy_<dates>.csv and reports/accuracy_<dates>.png. Live data needs
+internet and no key; older dates use Open-Meteo's archive of past forecasts automatically.
+With --source stored, only 2024 and 2025 are a fair test (2017-2023 trained the model).
+(`src/live_backtest.py` is the older version of this: last 3 days only.)
 
 ## Things to know
-- A few days is a small sample: use it as a check that the live data works, not as a final score.
+- A few days is a small sample: test cloudy, foggy and dusty days too before quoting an accuracy.
 - "Actual" is the satellite estimate, not the plant meter.
 - Weather inputs come from a forecast model live, but from ERA5 reanalysis in training.
 - Data from Open-Meteo is free under CC BY 4.0.
@@ -368,7 +379,8 @@ src/predict_forecast.py   makes a forecast from the saved models
 src/build_master_dataset.py  merges and aligns all data sources
 src/live_forecast.py      downloads live data and makes the current forecast
 src/calibrate_live_satellite.py  scales the live satellite feed to the training level
-src/live_backtest.py      tests the model on the last 3 days of live data
+src/test_accuracy.py      accuracy test for any day or range of days (live or stored data)
+src/live_backtest.py      older quick test: last 3 days of live data
 src/fetch_*.py            download scripts
 ```
 

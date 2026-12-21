@@ -208,3 +208,39 @@ def forecast_at(df: pd.DataFrame, issued: pd.Timestamp, cfg: dict, info: dict, b
                     "forecast_csi": round(mid, 3),
                     "actual_kwh": round(float(energy_kwh(actual, cfg)), 1) if pd.notna(actual) else None})
     return out
+
+
+def hindcast(df: pd.DataFrame, cfg: dict, info: dict, boosters: dict) -> pd.DataFrame:
+    """Forecasts for every hour of df, for every horizon, whose target hour has a known
+    actual value: what the model WOULD have said at each issue hour, using only data up to
+    that hour (make_features never looks ahead), next to what then happened.
+
+    df: hourly table after add_clear_sky(). Returns one row per (issue hour, horizon) with
+    low / forecast / high energy, the smart-persistence forecast, clear-sky and actual energy (kWh).
+    """
+    q_low, _, q_high = cfg["forecast"]["quantiles"]
+    min_clear = cfg["forecast"]["min_clear_sky_wm2"]
+    parts = []
+    for h in cfg["forecast"]["horizons_hours"]:
+        f = make_features(df, h, min_clear)
+        f = f[f["target_ghi"].notna()]
+        if f.empty:
+            continue
+        x = f[info["models"][f"h{h}"]["features"]]
+        a, b = boosters[h][q_low].predict(x), boosters[h][q_high].predict(x)
+        delta = info["models"][f"h{h}"]["range_calibration_delta"]
+        low, high = np.minimum(a, b) - delta, np.maximum(a, b) + delta
+        mid = np.clip(boosters[h]["point"].predict(x), low, high)
+        clim = pd.read_csv(MODELS / f"climatology_h{h}.csv").set_index(["month", "hour"])["csi"]
+        persistence = smart_persistence(f, clim).to_numpy()
+        clear = f["clear_target"].to_numpy()
+
+        def kwh(k):
+            return energy_kwh(np.clip(k, 0, 1.2) * clear, cfg)
+
+        parts.append(pd.DataFrame({
+            "issued_ist": f.index, "target_ist": f["target_time"].to_numpy(), "horizon_h": h,
+            "low_kwh": kwh(low), "forecast_kwh": kwh(mid), "high_kwh": kwh(high),
+            "persistence_kwh": kwh(persistence), "clear_sky_kwh": energy_kwh(clear, cfg),
+            "actual_kwh": energy_kwh(f["target_ghi"].to_numpy(), cfg)}))
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
