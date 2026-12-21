@@ -12,3 +12,7 @@ reports/forecast_test_predictions.csv
 # local test output of src/live_forecast.py
 data/live/*/
 dashboard/data/
+# live dashboard: kept locally, not on GitHub until it runs
+dashboard/
+.github/
+requirements-live.txt

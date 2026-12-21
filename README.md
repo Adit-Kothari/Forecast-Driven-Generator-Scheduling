@@ -9,8 +9,6 @@ Current stage: **forecasting the energy the 1 MW rooftop solar plant will produc
 1-4 hours ahead, from satellite and weather data (see "Solar energy forecast model" below).
 To run it, jump to "Full setup guide".
 
-**Live dashboard:** https://adit-kothari.github.io/forecast-driven-generator-scheduling/ (updated every hour in daylight)
-
 ## Folders
 - data/raw        downloaded data, never edited by hand
 - data/processed  cleaned hourly tables made by scripts
@@ -174,7 +172,7 @@ about 80% of the time.
 - Energy uses sunlight on a flat surface and an assumed performance ratio of 0.78: no panel
   tilt or temperature effect yet.
 - No weather or dust forecasts as inputs yet, and no day-ahead forecast.
-- Works on historical data; a live pipeline is planned.
+- Live use is tested with src/live_backtest.py; a live dashboard is planned.
 
 ## Next (version 2)
 - Add archived weather forecasts (Open-Meteo Previous Runs) and a day-ahead horizon
@@ -185,63 +183,61 @@ about 80% of the time.
 
 ---
 
----
+# Testing on live data
 
-# Live dashboard (GitHub Pages)
+The model can be checked against the latest real data, not only the stored years.
 
-A web page that shows the forecast for the next 4 hours, the last 36 hours of actual
-(satellite-estimated) energy, the current sky, and how the live forecasts have done.
-Address: https://adit-kothari.github.io/forecast-driven-generator-scheduling/
-
-## How it updates
-GitHub Actions runs `.github/workflows/live-forecast.yml` every hour from 05:15 to 20:15 IST:
-1. downloads the last 3 days of satellite sunlight (Open-Meteo Satellite Radiation API,
-   10-15 minute values, available 30 min to 2 h after the fact) and weather (Open-Meteo
-   Forecast API); no API key is needed
-2. builds the same hourly inputs the model was trained on and forecasts the next 4 hours
-   from the latest complete hour (`src/live_forecast.py`)
-3. publishes `dashboard/index.html` with the new `data/latest.json`
-4. saves every forecast in `history.csv` on the `live-data` branch and fills in the actual
-   energy later, which gives the "How the live forecasts are doing" table
-
-If the satellite feed fails, the run uses the weather model's sunlight instead and the page
-says so. The page reloads its data every 10 minutes.
-
-## One-time setup
-1. Push the code (including `.github/workflows/`, `dashboard/` and `models/`).
-2. Recommended: calibrate the live satellite feed to the training data on your computer,
-   then commit the result:
-
-        python src/calibrate_live_satellite.py
-        git add models/live_satellite_factors.csv
-
-   (If you skip this, the first workflow run does it.)
-3. On GitHub: **Settings -> Pages -> Build and deployment -> Source: GitHub Actions**.
-4. **Actions tab -> "Live solar forecast" -> Run workflow**. After 2-3 minutes the page is live.
-   On the first visit to the Actions tab, GitHub may ask you to enable workflows.
-
-## Test it on your computer first
+## One-time calibration
+The live satellite feed (Open-Meteo Satellite Radiation API) is a different product from the
+NSRDB/CAMS data used for training. This scales it to the same NASA level, month by month:
 ```
-python src/live_forecast.py --out dashboard/data
-python -m http.server 8000 --directory dashboard
+python src/calibrate_live_satellite.py
 ```
-Open http://localhost:8000 and stop the server with Ctrl+C. Without internet, replay a
-stored day instead: `python src/live_forecast.py --replay "2025-07-10 12:20" --out dashboard/data`
-(run it for several hours in a row to fill the history table).
+It saves models/live_satellite_factors.csv. A month whose factor is more than 15% from the
+median of all months is treated as bad data and gets the median instead (2025 January came
+out at 0.51 against 0.87-0.95 for the rest).
+
+## Test the model on the last 3 days
+```
+python src/live_backtest.py
+```
+Downloads the last 3 days of live satellite and weather data (no API key). For every daylight
+hour it makes the forecast that would have been made then, using only data up to that hour,
+and compares it with what the satellite saw afterwards (about 25-30 checks per horizon).
+Prints error, bias, skill against persistence and range coverage next to the 2025 test
+results, plus today's hours one by one. Saves reports/live_backtest.csv and
+reports/live_backtest.png. Offline: `python src/live_backtest.py --replay "2025-07-10 18:00"`.
 
 ## Things to know
+- A few days is a small sample: use it as a check that the live data works, not as a final score.
 - "Actual" is the satellite estimate, not the plant meter.
-- The live satellite feed is a different product from the NSRDB/CAMS data used for training.
-  `calibrate_live_satellite.py` scales it to the same NASA level month by month, but small
-  differences remain: compare the live error with the 2025 test error on the page.
-- The weather inputs come from a forecast model live, but from ERA5 reanalysis in training.
-- GitHub can start scheduled runs a few minutes late, and pauses schedules in public
-  repositories after 60 days with no activity; re-enable it in the Actions tab if that happens.
-- Data from Open-Meteo is free under CC BY 4.0; the page credits it.
+- Weather inputs come from a forecast model live, but from ERA5 reanalysis in training.
+- Data from Open-Meteo is free under CC BY 4.0.
+- A live dashboard (GitHub Pages) is planned for later.
 
 ---
 
 # Full setup guide (Windows, macOS and Linux)
+
+## Windows PowerShell: the environment in one place
+First time only (creates the environment and installs the libraries):
+```powershell
+cd D:\sop-generator
+python -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+Every time you open a new PowerShell window:
+```powershell
+cd D:\sop-generator
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.venv\Scripts\Activate.ps1
+```
+`(.venv)` at the start of the prompt means it is active; `deactivate` leaves it. Use your own
+project folder in place of `D:\sop-generator`. The `Set-ExecutionPolicy` line lasts only for
+that window, so it is repeated each time. Command Prompt instead: `.venv\Scripts\activate.bat`.
 
 The commands differ only in how you start Python and activate the virtual environment.
 Everything after step 4 is the same on all three systems.
@@ -370,11 +366,9 @@ src/forecast_lib.py       shared code: features, clear-sky, baselines, scores, e
 src/train_forecast.py     trains and tests the models
 src/predict_forecast.py   makes a forecast from the saved models
 src/build_master_dataset.py  merges and aligns all data sources
-src/live_forecast.py      live forecast for the dashboard (latest.json, history.csv)
+src/live_forecast.py      downloads live data and makes the current forecast
 src/calibrate_live_satellite.py  scales the live satellite feed to the training level
-dashboard/               the dashboard web page (index.html + Chart.js)
-.github/workflows/       hourly GitHub Actions job that publishes the dashboard
-requirements-live.txt    smaller library list used by the workflow
+src/live_backtest.py      tests the model on the last 3 days of live data
 src/fetch_*.py            download scripts
 ```
 
@@ -389,6 +383,4 @@ src/fetch_*.py            download scripts
 | `pip install` cannot find lightgbm | Your Python is too new; install Python 3.12 and recreate .venv |
 | `FileNotFoundError: data/processed/pilani_hourly.csv` | Run `python src/build_master_dataset.py` first |
 | `ModuleNotFoundError` | The virtual environment is not active; run the activate command (step 4) |
-| Dashboard shows "Could not load the forecast data" | The workflow has not run yet, or failed: check the Actions tab |
-| Opening dashboard/index.html directly shows no data | Browsers block data loading from files; use `python -m http.server` as above |
 | Project folder moved or renamed | Delete .venv and repeat steps 3-5 (a venv cannot be moved) |
