@@ -113,6 +113,14 @@ For every hour of daylight, the energy (kWh) the 1 MW campus plant will produce
 **1, 2, 3 and 4 hours ahead**, with a **low-high range** that should contain the real value
 about 80% of the time.
 
+**Live forecast (src/live_forecast.py)** always covers the **next 4 hours after the run time**.
+Live satellite data arrives 30 minutes to 3 hours late, so the forecast is made from the latest
+satellite hour with the model whose horizon reaches each target hour. Example: at 20:10 with
+data up to 18:00, the hours 21:00-01:00 are 4-7 hours past the data, so the 4-7 h models are
+used. For this, models are trained for 1-8 hours ahead (`max_horizon_hours` and
+`live_hours_ahead` in config.json); if the data is more than 4 hours late, the hours the models
+cannot reach are left out.
+
 ## How it works
 1. **Clear-sky sunlight.** pvlib computes the sunlight a cloudless sky would give at Pilani
    for every hour (Ineichen model with average haze). This depends only on the sun's
@@ -148,6 +156,12 @@ about 80% of the time.
 | 2 | 81.8 | 95.7 | 121.2 | 33% | 44 | 78.5% |
 | 3 | 91.8 | 103.7 | 147.7 | 38% | 50 | 79.1% |
 | 4 | 97.7 | 107.5 | 163.4 | 40% | 54 | 78.9% |
+| 5 | 100.6 | 109.7 | 167.4 | 40% | 56 | 79.0% |
+| 6 | 103.0 | 111.1 | 164.0 | 37% | 58 | 78.0% |
+| 7 | 104.2 | 112.4 | 154.6 | 33% | 59 | 78.4% |
+| 8 | 105.5 | 113.1 | 146.2 | 28% | 60 | 77.7% |
+
+Hours 5-8 are trained only for the live forecast (see below); reports and accuracy tests use 1-4.
 
 - **Smart persistence** = "the clear-sky index stays as it is now", the standard baseline.
 - **Skill** = 1 - (model RMSE / persistence RMSE). 0 means no better than the baseline.

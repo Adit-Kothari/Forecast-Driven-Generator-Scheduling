@@ -18,6 +18,8 @@
       3,
       4
     ],
+    "max_horizon_hours": 8,
+    "live_hours_ahead": 4,
     "quantiles": [
       0.1,
       0.5,

@@ -133,19 +133,159 @@
         "doy_cos"
       ],
       "lgbm_point_rounds": 204,
-      "range_calibration_delta": 0.0222956178316164,
+      "range_calibration_delta": 0.022295617831616408,
       "lgbm_quantile_rounds": {
         "0.1": 257,
         "0.5": 707,
         "0.9": 771
       }
+    },
+    "h5": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 216,
+      "range_calibration_delta": 0.024808061077995325,
+      "lgbm_quantile_rounds": {
+        "0.1": 178,
+        "0.5": 642,
+        "0.9": 1126
+      }
+    },
+    "h6": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 185,
+      "range_calibration_delta": 0.0239774804026615,
+      "lgbm_quantile_rounds": {
+        "0.1": 244,
+        "0.5": 510,
+        "0.9": 649
+      }
+    },
+    "h7": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 206,
+      "range_calibration_delta": 0.025801163416399014,
+      "lgbm_quantile_rounds": {
+        "0.1": 227,
+        "0.5": 436,
+        "0.9": 563
+      }
+    },
+    "h8": {
+      "features": [
+        "csi_now",
+        "csi_lag1",
+        "csi_lag2",
+        "csi_same_hour_yesterday",
+        "csi_mean_3h",
+        "variability_now",
+        "range_now",
+        "cloud_cover_now",
+        "cloud_cover_low_now",
+        "cloud_cover_mid_now",
+        "cloud_cover_high_now",
+        "relative_humidity_2m_now",
+        "temperature_2m_now",
+        "precipitation_now",
+        "surface_pressure_now",
+        "wind_speed_10m_now",
+        "pressure_change_3h",
+        "rain_last_3h",
+        "clear_target",
+        "clear_now",
+        "hour_sin",
+        "hour_cos",
+        "doy_sin",
+        "doy_cos"
+      ],
+      "lgbm_point_rounds": 171,
+      "range_calibration_delta": 0.020384257594176444,
+      "lgbm_quantile_rounds": {
+        "0.1": 128,
+        "0.5": 407,
+        "0.9": 430
+      }
     }
   },
-  "trained_at": "2026-12-19T08:47:50",
-  "python": "3.10.12",
+  "trained_at": "2026-12-21T20:07:15",
+  "python": "3.14.5",
   "lightgbm": "4.7.0",
-  "scikit_learn": "1.7.2",
-  "pandas": "2.3.3",
+  "scikit_learn": "1.10.0",
+  "pandas": "3.1.2",
   "config": {
     "site": {
       "name": "BITS Pilani",
@@ -166,6 +306,8 @@
         3,
         4
       ],
+      "max_horizon_hours": 8,
+      "live_hours_ahead": 4,
       "quantiles": [
         0.1,
         0.5,

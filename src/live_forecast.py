@@ -5,7 +5,10 @@ Every run:
  1. downloads the last 3 days of satellite sunlight (Open-Meteo Satellite Radiation API,
     10- or 15-minute values) and weather (Open-Meteo Forecast API),
  2. builds the same hourly table the model was trained on,
- 3. forecasts energy 1-4 hours ahead from the latest complete hour of satellite data,
+ 3. forecasts energy for the next 4 hours after "now". Satellite data arrives up to a few
+    hours late, so the forecast is made from the latest complete hour of satellite data with
+    the model for the matching longer horizon (e.g. data up to 18:00 at 20:10 -> the hours
+    21:00-01:00 are 4-7 hours past the data, so the 4..7 h models are used),
  4. writes <out>/latest.json for the dashboard and adds the forecasts to <out>/history.csv,
     filling in the actual energy once the satellite has seen those hours.
 
@@ -188,42 +191,49 @@ def status(start: pd.Timestamp, now: pd.Timestamp) -> str:
 
 
 def update_history(path: Path, new_rows: list, actual_kwh: pd.Series, now: pd.Timestamp) -> pd.DataFrame:
-    cols = ["issued_ist", "target_ist", "horizon_h", "low_kwh", "forecast_kwh", "high_kwh", "actual_kwh"]
+    # horizon_h: hours from the data hour (which model); ahead_h: hours from the run time
+    cols = ["issued_ist", "target_ist", "horizon_h", "ahead_h", "low_kwh", "forecast_kwh", "high_kwh", "actual_kwh"]
     parts = [pd.read_csv(path)] if path.exists() else []
     if new_rows:
         parts.append(pd.DataFrame(new_rows, columns=cols))
     if not parts:
         return pd.DataFrame(columns=cols)
-    hist = pd.concat(parts, ignore_index=True)
+    hist = pd.concat(parts, ignore_index=True).reindex(columns=cols)   # older files lack ahead_h
     hist["actual_kwh"] = hist["actual_kwh"].astype(float)
     hist = hist.drop_duplicates(["issued_ist", "horizon_h"], keep="last")
     # Fill in actual energy for target hours the satellite has now seen
     known = actual_kwh.dropna()
     known.index = known.index.strftime(FMT)
     missing = hist["actual_kwh"].isna() & hist["target_ist"].isin(known.index)
-    hist.loc[missing, "actual_kwh"] = hist.loc[missing, "target_ist"].map(known).round(1)
+    if missing.any():
+        hist.loc[missing, "actual_kwh"] = hist.loc[missing, "target_ist"].map(known).astype(float).round(1)
     cutoff = (now - pd.Timedelta(days=KEEP_HISTORY_DAYS)).strftime(FMT)
     hist = hist[hist["target_ist"] >= cutoff].sort_values(["target_ist", "horizon_h"])
     hist.to_csv(path, index=False)
     return hist
 
 
-def track_record(hist: pd.DataFrame, now: pd.Timestamp, horizons: list) -> dict:
-    """How the live forecasts have done over the last 7 days, once actuals are known."""
+def track_record(hist: pd.DataFrame, now: pd.Timestamp, hours_ahead: int, ref: dict) -> dict:
+    """How the live forecasts have done over the last 7 days, once actuals are known,
+    by hours ahead of the run time. The 2025 test error to compare with is the average
+    over the model horizons those forecasts actually used."""
     since = (now - pd.Timedelta(days=7)).strftime(FMT)
     done = hist[(hist["target_ist"] >= since) & hist["actual_kwh"].notna()].copy()
     by_h = []
-    for h in horizons:
-        d = done[done["horizon_h"] == h]
+    for a in range(1, hours_ahead + 1):
+        d = done[done["ahead_h"] == a]
         if d.empty:
-            by_h.append({"horizon_h": h, "n": 0})
+            by_h.append({"ahead_h": a, "n": 0, "ref_mae_kwh": None})
             continue
         inside = (d["actual_kwh"] >= d["low_kwh"]) & (d["actual_kwh"] <= d["high_kwh"])
-        by_h.append({"horizon_h": h, "n": int(len(d)),
+        refs = [ref.get(str(int(h)), {}).get("mae_kwh") for h in d["horizon_h"]]
+        refs = [r for r in refs if r is not None]
+        by_h.append({"ahead_h": a, "n": int(len(d)),
                      "mae_kwh": round(float((d["forecast_kwh"] - d["actual_kwh"]).abs().mean()), 1),
-                     "coverage_pct": round(100 * float(inside.mean()), 1)})
+                     "coverage_pct": round(100 * float(inside.mean()), 1),
+                     "ref_mae_kwh": round(float(np.mean(refs)), 1) if refs else None})
     since48 = (now - pd.Timedelta(hours=48)).strftime(FMT)
-    h1 = hist[(hist["horizon_h"] == 1) & (hist["target_ist"] >= since48)]
+    h1 = hist[(hist["ahead_h"] == 1) & (hist["target_ist"] >= since48)]
     recent = [{k: clean(v) for k, v in r.items()} for r in
               h1[["target_ist", "low_kwh", "forecast_kwh", "high_kwh", "actual_kwh"]].to_dict("records")]
     return {"by_horizon": by_h, "recent_h1": recent}
@@ -278,28 +288,42 @@ def main():
     # Hide anything after the issue hour, so the forecast cannot see it
     df.loc[df.index > issued, ["ghi_sat", "csi", "ghi_sat_min15", "ghi_sat_max15", "ghi_sat_std15"]] = np.nan
 
-    results = fl.forecast_at(df, issued, cfg, info, boosters)
+    # The next `hours_ahead` hours that have not started yet, and the model horizon
+    # (hours after the data hour) that reaches each of them.
+    hours_ahead = cfg["forecast"].get("live_hours_ahead", 4)
+    max_h = max(fl.model_horizons(cfg))
+    first = now.ceil("h")
+    lead = int((first - issued) / pd.Timedelta(hours=1))
+    horizons = [lead + k for k in range(hours_ahead) if lead + k <= max_h]
+    if len(horizons) < hours_ahead:
+        print(f"Satellite data is {lead} h behind: models reach only {max_h} h past the data, "
+              f"so {hours_ahead - len(horizons)} of the next {hours_ahead} hours cannot be forecast.")
+
+    results = fl.forecast_at(df, issued, cfg, info, boosters, horizons)
     forecasts, new_hist = [], []
     for r in results:
         start = r["target_ist"]
-        item = {"horizon_h": r["horizon_h"], "start_ist": start.strftime(FMT),
+        ahead = int((start - first) / pd.Timedelta(hours=1)) + 1
+        item = {"ahead_h": ahead, "horizon_h": r["horizon_h"], "start_ist": start.strftime(FMT),
                 "end_ist": (start + pd.Timedelta(hours=1)).strftime(FMT),
                 "status": status(start, now), "night": r["night"]}
         if not r["night"]:
             item.update({k: r[k] for k in ("low_kwh", "forecast_kwh", "high_kwh", "clear_sky_kwh", "forecast_csi")})
-            new_hist.append([issued.strftime(FMT), start.strftime(FMT), r["horizon_h"],
+            new_hist.append([issued.strftime(FMT), start.strftime(FMT), r["horizon_h"], ahead,
                              r["low_kwh"], r["forecast_kwh"], r["high_kwh"], np.nan])
         forecasts.append(item)
 
     # Actual (satellite) and clear-sky energy for every hour, for the chart and the history
     actual_kwh = pd.Series(fl.energy_kwh(df["ghi_sat"], cfg), index=df.index).where(df["ghi_sat"].notna())
     clear_kwh = pd.Series(fl.energy_kwh(df["clear_ghi"], cfg), index=df.index)
-    window = df.loc[issued - pd.Timedelta(hours=35): issued + pd.Timedelta(hours=len(results))].index
+    last_target = results[-1]["target_ist"] if results else issued
+    window = df.loc[issued - pd.Timedelta(hours=35): last_target].index
     series = [{"t": t.strftime(FMT), "actual_kwh": clean(actual_kwh[t]), "clear_kwh": clean(clear_kwh[t])}
               for t in window]
 
     hist = update_history(out / "history.csv", new_hist, actual_kwh, now)
 
+    reference = test_reference(cfg)
     w = df.loc[issued]
     today = df.loc[now.strftime("%Y-%m-%d")]
     daylight_ahead = df.index[(df["clear_ghi"] > min_clear) & (df.index >= now.floor("h"))]
@@ -326,8 +350,8 @@ def main():
                   "actual_so_far_kwh": clean(actual_kwh[today.index].sum(min_count=1)),
                   "clear_sky_total_kwh": clean(clear_kwh[today.index].sum())},
         "series": series,
-        "track": track_record(hist, now, cfg["forecast"]["horizons_hours"]),
-        "test_reference": test_reference(cfg),
+        "track": track_record(hist, now, hours_ahead, reference),
+        "test_reference": reference,
     }
     (out / "latest.json").write_text(json.dumps(latest, indent=1))
 
@@ -335,7 +359,8 @@ def main():
           f"({latest['data_delay_min']} min old); source: {meta['sky_source']}")
     for f in forecasts:
         txt = "night" if f["night"] else f"{f['low_kwh']:.0f} / {f['forecast_kwh']:.0f} / {f['high_kwh']:.0f} kWh"
-        print(f"  {f['start_ist'][11:]}-{f['end_ist'][11:]}  +{f['horizon_h']} h  [{f['status']}]  {txt}")
+        print(f"  {f['start_ist'][11:]}-{f['end_ist'][11:]}  +{f['ahead_h']} h from now "
+              f"({f['horizon_h']} h model)  [{f['status']}]  {txt}")
     print(f"Wrote {out / 'latest.json'} and history.csv ({len(hist)} rows)")
 
 

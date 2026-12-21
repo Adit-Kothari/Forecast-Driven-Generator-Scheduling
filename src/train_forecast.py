@@ -1,5 +1,6 @@
 """
-Train and test the solar energy forecast for BITS Pilani (1 to 4 hours ahead).
+Train and test the solar energy forecast for BITS Pilani (1 to 8 hours ahead: 1-4 for
+reports, 5-8 so the live forecast can still reach 4 hours past "now" when satellite data is late).
 
 For each horizon it builds the feature table, then compares:
   climatology        average clear-sky index for that month and hour (training years)
@@ -74,7 +75,7 @@ def main():
     min_clear = cfg["forecast"]["min_clear_sky_wm2"]
 
     rows, test_preds, info = [], [], {"models": {}}
-    for h in cfg["forecast"]["horizons_hours"]:
+    for h in fl.model_horizons(cfg):
         f = fl.make_features(df, h, min_clear).dropna(subset=["target_csi", "target_ghi"])
         cols = fl.feature_columns(f)
         parts = fl.split(f, cfg)

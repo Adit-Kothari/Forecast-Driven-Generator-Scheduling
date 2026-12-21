@@ -16,3 +16,5 @@ dashboard/data/
 dashboard/
 .github/
 requirements-live.txt
+# local output of live_forecast.py --out site/data
+site/

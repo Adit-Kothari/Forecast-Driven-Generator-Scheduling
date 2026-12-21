@@ -164,20 +164,29 @@ def energy_kwh(ghi_wm2, cfg: dict):
 
 
 # ------------------------------------------------------------ making a forecast
+def model_horizons(cfg: dict) -> list:
+    """Every horizon a model is trained for: 1 .. max_horizon_hours. Reports and accuracy
+    tests use only horizons_hours (1-4); the live forecast also needs the longer ones,
+    because live satellite data arrives up to a few hours late."""
+    f = cfg["forecast"]
+    return list(range(1, f.get("max_horizon_hours", max(f["horizons_hours"])) + 1))
+
+
 def load_models(cfg: dict) -> tuple:
     """Load model_info.json and all LightGBM models once (point + 3 quantiles per horizon)."""
     import lightgbm as lgb
     info = json.loads((MODELS / "model_info.json").read_text())
     boosters = {}
-    for h in cfg["forecast"]["horizons_hours"]:
+    for h in model_horizons(cfg):
         boosters[h] = {"point": lgb.Booster(model_file=str(MODELS / f"lgbm_point_h{h}.txt"))}
         for q in cfg["forecast"]["quantiles"]:
             boosters[h][q] = lgb.Booster(model_file=str(MODELS / f"lgbm_q{int(round(q * 100)):02d}_h{h}.txt"))
     return info, boosters
 
 
-def forecast_at(df: pd.DataFrame, issued: pd.Timestamp, cfg: dict, info: dict, boosters: dict) -> list:
-    """Forecasts for every horizon, issued at hour `issued`.
+def forecast_at(df: pd.DataFrame, issued: pd.Timestamp, cfg: dict, info: dict, boosters: dict,
+                horizons: list = None) -> list:
+    """Forecasts for every horizon (default: horizons_hours), issued at hour `issued`.
 
     df needs ghi_sat, ghi_sat_min15/max15/std15 and the NOW_COLUMNS, one row per hour,
     and must already have gone through add_clear_sky(). Returns one dict per horizon
@@ -186,7 +195,7 @@ def forecast_at(df: pd.DataFrame, issued: pd.Timestamp, cfg: dict, info: dict, b
     q_low, q_mid, q_high = cfg["forecast"]["quantiles"]
     min_clear = cfg["forecast"]["min_clear_sky_wm2"]
     out = []
-    for h in cfg["forecast"]["horizons_hours"]:
+    for h in horizons or cfg["forecast"]["horizons_hours"]:
         target = issued + pd.Timedelta(hours=h)
         f = make_features(df, h, min_clear)
         if issued not in f.index:
