@@ -161,3 +161,50 @@ def energy_kwh(ghi_wm2, cfg: dict):
     """
     p = cfg["plant"]
     return p["capacity_kw"] * np.asarray(ghi_wm2) / 1000.0 * p["performance_ratio"] * 1.0
+
+
+# ------------------------------------------------------------ making a forecast
+def load_models(cfg: dict) -> tuple:
+    """Load model_info.json and all LightGBM models once (point + 3 quantiles per horizon)."""
+    import lightgbm as lgb
+    info = json.loads((MODELS / "model_info.json").read_text())
+    boosters = {}
+    for h in cfg["forecast"]["horizons_hours"]:
+        boosters[h] = {"point": lgb.Booster(model_file=str(MODELS / f"lgbm_point_h{h}.txt"))}
+        for q in cfg["forecast"]["quantiles"]:
+            boosters[h][q] = lgb.Booster(model_file=str(MODELS / f"lgbm_q{int(round(q * 100)):02d}_h{h}.txt"))
+    return info, boosters
+
+
+def forecast_at(df: pd.DataFrame, issued: pd.Timestamp, cfg: dict, info: dict, boosters: dict) -> list:
+    """Forecasts for every horizon, issued at hour `issued`.
+
+    df needs ghi_sat, ghi_sat_min15/max15/std15 and the NOW_COLUMNS, one row per hour,
+    and must already have gone through add_clear_sky(). Returns one dict per horizon
+    with energy (kWh) low / forecast / high, or night=True when the sun is too low.
+    """
+    q_low, q_mid, q_high = cfg["forecast"]["quantiles"]
+    min_clear = cfg["forecast"]["min_clear_sky_wm2"]
+    out = []
+    for h in cfg["forecast"]["horizons_hours"]:
+        target = issued + pd.Timedelta(hours=h)
+        f = make_features(df, h, min_clear)
+        if issued not in f.index:
+            out.append({"horizon_h": h, "target_ist": target, "night": True})
+            continue
+        x = f.loc[[issued], info["models"][f"h{h}"]["features"]]
+        clear = float(f.loc[issued, "clear_target"])
+        low, high = sorted(float(boosters[h][q].predict(x)[0]) for q in (q_low, q_high))
+        delta = info["models"][f"h{h}"]["range_calibration_delta"]
+        low, high = low - delta, high + delta
+        mid = float(np.clip(boosters[h]["point"].predict(x)[0], low, high))
+        ghi = np.clip(np.array([low, mid, high]), 0, 1.2) * clear
+        kwh = energy_kwh(ghi, cfg)
+        actual = f.loc[issued, "target_ghi"]
+        out.append({"horizon_h": h, "target_ist": target, "night": False,
+                    "low_kwh": round(float(kwh[0]), 1), "forecast_kwh": round(float(kwh[1]), 1),
+                    "high_kwh": round(float(kwh[2]), 1),
+                    "clear_sky_kwh": round(float(energy_kwh(clear, cfg)), 1),
+                    "forecast_csi": round(mid, 3),
+                    "actual_kwh": round(float(energy_kwh(actual, cfg)), 1) if pd.notna(actual) else None})
+    return out

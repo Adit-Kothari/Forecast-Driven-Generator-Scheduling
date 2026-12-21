@@ -9,6 +9,8 @@ Current stage: **forecasting the energy the 1 MW rooftop solar plant will produc
 1-4 hours ahead, from satellite and weather data (see "Solar energy forecast model" below).
 To run it, jump to "Full setup guide".
 
+**Live dashboard:** https://adit-kothari.github.io/forecast-driven-generator-scheduling/ (updated every hour in daylight)
+
 ## Folders
 - data/raw        downloaded data, never edited by hand
 - data/processed  cleaned hourly tables made by scripts
@@ -183,6 +185,62 @@ about 80% of the time.
 
 ---
 
+---
+
+# Live dashboard (GitHub Pages)
+
+A web page that shows the forecast for the next 4 hours, the last 36 hours of actual
+(satellite-estimated) energy, the current sky, and how the live forecasts have done.
+Address: https://adit-kothari.github.io/forecast-driven-generator-scheduling/
+
+## How it updates
+GitHub Actions runs `.github/workflows/live-forecast.yml` every hour from 05:15 to 20:15 IST:
+1. downloads the last 3 days of satellite sunlight (Open-Meteo Satellite Radiation API,
+   10-15 minute values, available 30 min to 2 h after the fact) and weather (Open-Meteo
+   Forecast API); no API key is needed
+2. builds the same hourly inputs the model was trained on and forecasts the next 4 hours
+   from the latest complete hour (`src/live_forecast.py`)
+3. publishes `dashboard/index.html` with the new `data/latest.json`
+4. saves every forecast in `history.csv` on the `live-data` branch and fills in the actual
+   energy later, which gives the "How the live forecasts are doing" table
+
+If the satellite feed fails, the run uses the weather model's sunlight instead and the page
+says so. The page reloads its data every 10 minutes.
+
+## One-time setup
+1. Push the code (including `.github/workflows/`, `dashboard/` and `models/`).
+2. Recommended: calibrate the live satellite feed to the training data on your computer,
+   then commit the result:
+
+        python src/calibrate_live_satellite.py
+        git add models/live_satellite_factors.csv
+
+   (If you skip this, the first workflow run does it.)
+3. On GitHub: **Settings -> Pages -> Build and deployment -> Source: GitHub Actions**.
+4. **Actions tab -> "Live solar forecast" -> Run workflow**. After 2-3 minutes the page is live.
+   On the first visit to the Actions tab, GitHub may ask you to enable workflows.
+
+## Test it on your computer first
+```
+python src/live_forecast.py --out dashboard/data
+python -m http.server 8000 --directory dashboard
+```
+Open http://localhost:8000 and stop the server with Ctrl+C. Without internet, replay a
+stored day instead: `python src/live_forecast.py --replay "2025-07-10 12:20" --out dashboard/data`
+(run it for several hours in a row to fill the history table).
+
+## Things to know
+- "Actual" is the satellite estimate, not the plant meter.
+- The live satellite feed is a different product from the NSRDB/CAMS data used for training.
+  `calibrate_live_satellite.py` scales it to the same NASA level month by month, but small
+  differences remain: compare the live error with the 2025 test error on the page.
+- The weather inputs come from a forecast model live, but from ERA5 reanalysis in training.
+- GitHub can start scheduled runs a few minutes late, and pauses schedules in public
+  repositories after 60 days with no activity; re-enable it in the Actions tab if that happens.
+- Data from Open-Meteo is free under CC BY 4.0; the page credits it.
+
+---
+
 # Full setup guide (Windows, macOS and Linux)
 
 The commands differ only in how you start Python and activate the virtual environment.
@@ -312,6 +370,11 @@ src/forecast_lib.py       shared code: features, clear-sky, baselines, scores, e
 src/train_forecast.py     trains and tests the models
 src/predict_forecast.py   makes a forecast from the saved models
 src/build_master_dataset.py  merges and aligns all data sources
+src/live_forecast.py      live forecast for the dashboard (latest.json, history.csv)
+src/calibrate_live_satellite.py  scales the live satellite feed to the training level
+dashboard/               the dashboard web page (index.html + Chart.js)
+.github/workflows/       hourly GitHub Actions job that publishes the dashboard
+requirements-live.txt    smaller library list used by the workflow
 src/fetch_*.py            download scripts
 ```
 
@@ -326,4 +389,6 @@ src/fetch_*.py            download scripts
 | `pip install` cannot find lightgbm | Your Python is too new; install Python 3.12 and recreate .venv |
 | `FileNotFoundError: data/processed/pilani_hourly.csv` | Run `python src/build_master_dataset.py` first |
 | `ModuleNotFoundError` | The virtual environment is not active; run the activate command (step 4) |
+| Dashboard shows "Could not load the forecast data" | The workflow has not run yet, or failed: check the Actions tab |
+| Opening dashboard/index.html directly shows no data | Browsers block data loading from files; use `python -m http.server` as above |
 | Project folder moved or renamed | Delete .venv and repeat steps 3-5 (a venv cannot be moved) |

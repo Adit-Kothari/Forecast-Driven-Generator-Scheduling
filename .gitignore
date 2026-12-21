@@ -9,3 +9,6 @@ data/processed/*.csv
 data/live/*.csv
 # large per-forecast output, rebuilt by src/train_forecast.py
 reports/forecast_test_predictions.csv
+# local test output of src/live_forecast.py
+data/live/*/
+dashboard/data/

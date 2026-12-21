@@ -1,0 +1,7 @@
+# Only what src/live_forecast.py needs (used by the GitHub workflow; faster to install).
+# For training and everything else, use requirements.txt.
+pandas>=2.2
+numpy>=1.26
+requests>=2.31
+lightgbm>=4.3
+pvlib>=0.11

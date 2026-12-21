@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pilani Solar: live energy forecast</title>
+<meta name="description" content="Live 1-4 hour energy forecast for the 1 MW rooftop solar plant at BITS Pilani">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2711%27 fill=%27%23e48a0b%27/%3E%3C/svg%3E">
+<script src="chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f5f1; --card: #ffffff; --ink: #1c2126; --muted: #66707a; --line: #e2e5e0;
+    --sun: #e48a0b; --sun-soft: rgba(228, 138, 11, 0.18); --sky: #8c97a3;
+    --ok: #2f8f5b; --warn: #c27c0e; --bad: #c0392b;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; margin-bottom: 22px; }
+  .brand { display: flex; gap: 14px; align-items: center; }
+  .sun-mark { width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ffd27a, var(--sun) 62%, #b8650a); box-shadow: 0 0 0 6px rgba(228,138,11,.12); flex: none; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 2px 0 0; font-size: 14px; }
+  .status { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; font-size: 13.5px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; }
+  .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .banner { display: none; background: #fff4e0; border: 1px solid #f0d199; color: #6b4a0b; border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; font-size: 14px; }
+  .banner.show { display: block; }
+
+  .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+  .fc .when { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--muted); }
+  .fc .when { flex-wrap: wrap; gap: 4px 8px; }
+  .fc .when b { color: var(--ink); font-size: 15px; white-space: nowrap; }
+  .tag { white-space: nowrap; }
+  .tag { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; border-radius: 999px; padding: 2px 8px; background: #eef0ec; color: var(--muted); }
+  .tag.now { background: var(--sun-soft); color: #8a5207; }
+  .fc .big { font-size: 34px; font-weight: 650; letter-spacing: -0.02em; margin: 8px 0 2px; }
+  .fc .big small { font-size: 15px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  .rangebar { position: relative; height: 8px; border-radius: 4px; background: #eef0ec; margin: 12px 0 8px; }
+  .rangebar .band { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: var(--sun-soft); border: 1px solid rgba(228,138,11,.45); }
+  .rangebar .mid { position: absolute; top: -4px; width: 3px; height: 16px; border-radius: 2px; background: var(--sun); transform: translateX(-1.5px); }
+  .fc .meta { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+  .fc.night { display: flex; flex-direction: column; justify-content: center; color: var(--muted); }
+  .fc.night .big { color: var(--sky); font-size: 26px; }
+
+  .main { display: grid; grid-template-columns: 1fr 300px; gap: 14px; margin-bottom: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 4px; }
+  .card .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .chartbox { position: relative; height: 330px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 18px; height: 0; border-top: 2.5px solid var(--ink); display: inline-block; }
+  .sw.sun { border-color: var(--sun); } .sw.sky { border-top: 2px dashed var(--sky); }
+  .sw.band { height: 10px; border: 1px solid rgba(228,138,11,.45); background: var(--sun-soft); }
+  .sw.pt { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--sun); background: #fff; }
+
+  .sky .gauge { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 2px; }
+  .sky .gauge b { font-size: 34px; letter-spacing: -0.02em; }
+  .meter { height: 8px; border-radius: 4px; background: linear-gradient(90deg, #8c97a3, #d8c08a 55%, var(--sun)); position: relative; margin: 8px 0 4px; }
+  .meter i { position: absolute; top: -4px; width: 3px; height: 16px; background: var(--ink); border-radius: 2px; transform: translateX(-1.5px); }
+  .scale { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 10px; margin: 16px 0 0; font-size: 14px; }
+  dt { color: var(--muted); } dd { margin: 0; text-align: right; font-weight: 550; }
+  .today { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .today .bar { height: 10px; border-radius: 5px; background: #eef0ec; overflow: hidden; margin: 8px 0 4px; }
+  .today .bar i { display: block; height: 100%; background: var(--ink); }
+
+  .lower { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: right; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
+  .good { color: var(--ok); } .poor { color: var(--bad); }
+  .about p { margin: 0 0 10px; font-size: 14px; }
+  .about ul { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--muted); }
+  footer { margin-top: 22px; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  footer a { color: var(--muted); }
+
+  @media (max-width: 920px) {
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .main, .lower { grid-template-columns: 1fr; }
+  }
+  td { white-space: nowrap; }
+  @media (max-width: 560px) {
+    .wrap { padding: 20px 14px 40px; }
+    h1 { font-size: 21px; }
+    .cards { gap: 10px; }
+    .card { padding: 14px; }
+    .fc .big { font-size: 28px; }
+    .fc .meta .cs { display: none; }
+    .chartbox { height: 260px; }
+    table { font-size: 13px; } th, td { padding: 7px 3px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="sun-mark" aria-hidden="true"></div>
+      <div>
+        <h1>Pilani Solar: live energy forecast</h1>
+        <p class="sub" id="sub">1 MW rooftop plant, BITS Pilani · energy for the next 4 hours</p>
+      </div>
+    </div>
+    <div class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Loading…</span></div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="cards" id="cards" aria-label="Forecast for the next four hours"></section>
+
+  <section class="main">
+    <div class="card">
+      <h2>Energy per hour: last 36 hours and the forecast</h2>
+      <p class="hint">Each point is the energy produced in that hour. The shaded band is the range that should hold the real value about 8 times in 10.</p>
+      <div class="chartbox"><canvas id="chart" role="img" aria-label="Chart of actual and forecast solar energy per hour"></canvas></div>
+      <div class="legend">
+        <span><i class="sw"></i>Actual (satellite estimate)</span>
+        <span><i class="sw sun"></i>Forecast</span>
+        <span><i class="sw band"></i>10–90% range</span>
+        <span><i class="sw pt"></i>Earlier 1-hour-ahead forecasts</span>
+        <span><i class="sw sky"></i>Clear-sky maximum</span>
+      </div>
+    </div>
+    <div class="card sky">
+      <h2>Sky at the latest data hour</h2>
+      <p class="hint" id="skyHour">–</p>
+      <div class="gauge"><b id="csi">–</b><span id="csiWord" class="hint" style="margin:0"></span></div>
+      <div class="meter"><i id="csiMark" style="left:0"></i></div>
+      <div class="scale"><span>overcast / dust</span><span>clear</span></div>
+      <dl>
+        <dt>Cloud cover</dt><dd id="cc">–</dd>
+        <dt>Low cloud</dt><dd id="ccl">–</dd>
+        <dt>Temperature</dt><dd id="temp">–</dd>
+        <dt>Humidity</dt><dd id="rh">–</dd>
+        <dt>Wind</dt><dd id="wind">–</dd>
+        <dt>Rain, last 3 h</dt><dd id="rain">–</dd>
+      </dl>
+      <div class="today">
+        <h2>Today so far</h2>
+        <div class="bar"><i id="todayBar" style="width:0"></i></div>
+        <p class="hint" id="todayText" style="margin:0">–</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="lower">
+    <div class="card">
+      <h2>How the live forecasts are doing (last 7 days)</h2>
+      <p class="hint">Live results compared with the model's test on 2025. "In range" should be close to 80%.</p>
+      <table>
+        <thead><tr><th>Ahead</th><th>Checked</th><th>Avg error (live)</th><th>Avg error (2025 test)</th><th>In range (live)</th></tr></thead>
+        <tbody id="track"></tbody>
+      </table>
+    </div>
+    <div class="card about">
+      <h2>How this works</h2>
+      <p>Every hour, satellite sunlight for Pilani and current weather are downloaded. A LightGBM model, trained on 2017–2023 satellite data, predicts how clear the sky will be in each of the next 4 hours. That is turned into energy for the 1 MW plant.</p>
+      <ul>
+        <li>"Actual" is the satellite estimate, not the plant's meter.</li>
+        <li>Energy assumes flat panels and a performance ratio of <span id="pr">0.78</span>.</li>
+        <li>Satellite data arrives 30 minutes to 2 hours late, so the first forecast hour may already have started.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>
+    <span id="foot">–</span>
+    <span>Weather and satellite data: <a href="https://open-meteo.com/" rel="noopener">Open-Meteo.com</a> (CC BY 4.0)</span>
+    <span>Clear-sky model: pvlib</span>
+    <a id="repo" href="https://github.com/Adit-Kothari/forecast-driven-generator-scheduling" rel="noopener">Source code</a>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const DATA_URL = "data/latest.json";
+  const REFRESH_MS = 10 * 60 * 1000;
+  let chart = null;
+
+  // Times in the data are IST wall-clock strings ("2026-12-20T13:00"). Treating them as UTC
+  // and formatting with UTC getters shows IST to every visitor, wherever they are.
+  const ms = s => { const [d, t] = s.split("T"), [y, mo, da] = d.split("-").map(Number), [h, mi] = t.split(":").map(Number); return Date.UTC(y, mo - 1, da, h, mi); };
+  const pad = n => String(n).padStart(2, "0");
+  const hhmm = s => s.slice(11, 16);
+  const dayName = s => new Date(ms(s)).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  const fmt = (v, d = 0) => v === null || v === undefined ? "–" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d });
+  const $ = id => document.getElementById(id);
+  const HALF = 30 * 60 * 1000;   // plot each hour's energy at the middle of the hour
+
+  function skyWord(csi) {
+    if (csi === null) return "sun too low";
+    if (csi >= 0.85) return "clear";
+    if (csi >= 0.6) return "hazy or thin cloud";
+    if (csi >= 0.35) return "cloudy or dusty";
+    return "overcast or dust storm";
+  }
+
+  function renderStatus(d) {
+    const late = d.data_delay_min;
+    let cls = "", msg = `Updated ${hhmm(d.generated_ist)} IST · data to ${hhmm(d.data_until_ist)} (${late < 120 ? late + " min" : (late / 60).toFixed(1) + " h"} old)`;
+    if (d.stale || d.sky_source.startsWith("weather model")) cls = "bad";
+    else if (late > 150) cls = "warn";
+    $("dot").className = "dot " + cls;
+    $("statusText").textContent = msg;
+    const notes = [];
+    if (d.mode === "replay") notes.push(`Test mode: replaying stored data as if it were ${d.generated_ist.replace("T", " ")} IST.`);
+    if (d.sky_source.startsWith("weather model")) notes.push("Satellite data could not be downloaded, so this run used the weather model's sunlight. Forecasts are less reliable than usual.");
+    if (d.stale) notes.push("The newest sunlight data is more than 3 hours old.");
+    if (d.mode === "live" && !d.calibrated) notes.push("The live satellite feed is not yet calibrated to the training data (run src/calibrate_live_satellite.py).");
+    $("banner").textContent = notes.join(" ");
+    $("banner").className = "banner" + (notes.length ? " show" : "");
+    $("sub").textContent = `${d.plant.capacity_kw >= 1000 ? d.plant.capacity_kw / 1000 + " MW" : d.plant.capacity_kw + " kW"} rooftop plant, ${d.site} · energy for the next 4 hours`;
+    $("pr").textContent = d.plant.performance_ratio;
+  }
+
+  function renderCards(d) {
+    const box = $("cards");
+    box.innerHTML = "";
+    const allNight = d.forecasts.every(f => f.night);
+    d.forecasts.forEach((f, i) => {
+      const el = document.createElement("article");
+      if (f.night) {
+        el.className = "card fc night";
+        el.innerHTML = `<div class="when"><b>${hhmm(f.start_ist)}–${hhmm(f.end_ist)}</b><span class="tag">+${f.horizon_h} h</span></div>
+          <div class="big">Night</div><div class="meta">No solar energy${allNight && i === 0 && d.next_daylight_ist ? ` · forecasts resume after ${hhmm(d.next_daylight_ist)}` : ""}</div>`;
+      } else {
+        const max = Math.max(f.clear_sky_kwh * 1.2, f.high_kwh, 1);
+        const pct = v => Math.max(0, Math.min(100, 100 * v / max));
+        const tag = f.status === "now" ? `<span class="tag now">in progress</span>` : f.status === "past" ? `<span class="tag">already past</span>` : `<span class="tag">+${f.horizon_h} h</span>`;
+        el.className = "card fc";
+        el.innerHTML = `<div class="when"><b>${hhmm(f.start_ist)}–${hhmm(f.end_ist)}</b>${tag}</div>
+          <div class="big">${fmt(f.forecast_kwh)}<small>kWh</small></div>
+          <div class="rangebar" title="Range ${fmt(f.low_kwh)}–${fmt(f.high_kwh)} kWh">
+            <div class="band" style="left:${pct(f.low_kwh)}%;width:${pct(f.high_kwh) - pct(f.low_kwh)}%"></div>
+            <div class="mid" style="left:${pct(f.forecast_kwh)}%"></div></div>
+          <div class="meta"><span>range ${fmt(f.low_kwh)}–${fmt(f.high_kwh)}</span><span class="cs">clear-sky ${fmt(f.clear_sky_kwh)}</span></div>`;
+      }
+      box.appendChild(el);
+    });
+  }
+
+  function renderSky(d) {
+    const n = d.now;
+    $("skyHour").textContent = `${hhmm(d.issued_for_hour_ist)}–${hhmm(d.data_until_ist)} IST, ${dayName(d.issued_for_hour_ist)}`;
+    $("csi").textContent = n.csi === null ? "Sun down" : Math.round(n.csi * 100) + "%";
+    $("csiWord").textContent = n.csi === null ? "" : "of clear-sky sunlight · " + skyWord(n.csi);
+    $("csiMark").style.left = (n.csi === null ? 0 : Math.min(100, n.csi / 1.1 * 100)) + "%";
+    $("cc").textContent = fmt(n.cloud_cover) + " %";
+    $("ccl").textContent = fmt(n.cloud_cover_low) + " %";
+    $("temp").textContent = fmt(n.temperature_2m, 1) + " °C";
+    $("rh").textContent = fmt(n.relative_humidity_2m) + " %";
+    $("wind").textContent = fmt(n.wind_speed_10m) + " km/h";
+    $("rain").textContent = fmt(n.rain_last_3h, 1) + " mm";
+    const t = d.today, share = t.clear_sky_total_kwh ? (t.actual_so_far_kwh || 0) / t.clear_sky_total_kwh : 0;
+    $("todayBar").style.width = Math.min(100, share * 100) + "%";
+    $("todayText").textContent = `${fmt(t.actual_so_far_kwh)} kWh produced up to ${hhmm(d.data_until_ist)}, out of ${fmt(t.clear_sky_total_kwh)} kWh a clear sky would give over the whole day.`;
+  }
+
+  function renderTrack(d) {
+    const rows = d.track.by_horizon.map(r => {
+      const ref = (d.test_reference || {})[String(r.horizon_h)] || {};
+      if (!r.n) return `<tr><td>+${r.horizon_h} h</td><td>0</td><td>–</td><td>${fmt(ref.mae_kwh)} kWh</td><td>–</td></tr>`;
+      const errCls = ref.mae_kwh ? (r.mae_kwh <= ref.mae_kwh * 1.25 ? "good" : "poor") : "";
+      const covCls = Math.abs(r.coverage_pct - 80) <= 12 ? "good" : "poor";
+      return `<tr><td>+${r.horizon_h} h</td><td>${r.n}</td><td class="${errCls}">${fmt(r.mae_kwh)} kWh</td><td>${fmt(ref.mae_kwh)} kWh</td><td class="${covCls}">${fmt(r.coverage_pct)} %</td></tr>`;
+    });
+    $("track").innerHTML = rows.join("") || `<tr><td colspan="5">No checked forecasts yet.</td></tr>`;
+  }
+
+  function renderChart(d) {
+    const actual = d.series.filter(p => p.actual_kwh !== null).map(p => ({ x: ms(p.t) + HALF, y: p.actual_kwh }));
+    const clear = d.series.map(p => ({ x: ms(p.t) + HALF, y: p.clear_kwh }));
+    const fc = d.forecasts.filter(f => !f.night);
+    // Start the forecast line from the last actual hour so the two lines join up
+    const last = d.series.find(p => p.t === d.issued_for_hour_ist);
+    const join = last && last.actual_kwh !== null ? [{ x: ms(last.t) + HALF, y: last.actual_kwh }] : [];
+    const mid = join.concat(fc.map(f => ({ x: ms(f.start_ist) + HALF, y: f.forecast_kwh })));
+    const low = join.concat(fc.map(f => ({ x: ms(f.start_ist) + HALF, y: f.low_kwh })));
+    const high = join.concat(fc.map(f => ({ x: ms(f.start_ist) + HALF, y: f.high_kwh })));
+    const earlier = d.track.recent_h1.filter(r => r.forecast_kwh !== null && r.target_ist <= d.issued_for_hour_ist)
+      .map(r => ({ x: ms(r.target_ist) + HALF, y: r.forecast_kwh }));
+    const nowX = ms(d.generated_ist);
+    const xmin = ms(d.series[0].t), xmax = ms(d.series[d.series.length - 1].t) + 2 * HALF;
+
+    const nowLine = {
+      id: "nowLine",
+      afterDatasetsDraw(c) {
+        const x = c.scales.x.getPixelForValue(nowX), a = c.chartArea;
+        if (x < a.left || x > a.right) return;
+        const g = c.ctx; g.save();
+        g.strokeStyle = "#1c2126"; g.globalAlpha = .35; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, a.top); g.lineTo(x, a.bottom); g.stroke();
+        g.globalAlpha = .7; g.setLineDash([]); g.fillStyle = "#1c2126"; g.font = "12px system-ui, sans-serif"; g.textAlign = "right"; g.fillText("now", x - 4, a.top + 12);
+        g.restore();
+      }
+    };
+    const css = getComputedStyle(document.documentElement);
+    const sun = css.getPropertyValue("--sun").trim(), ink = css.getPropertyValue("--ink").trim(), sky = css.getPropertyValue("--sky").trim();
+    const cfg = {
+      type: "line",
+      data: { datasets: [
+        { label: "Clear-sky maximum", data: clear, borderColor: sky, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, tension: .3 },
+        { label: "Actual", data: actual, borderColor: ink, borderWidth: 2.2, pointRadius: 0, pointHoverRadius: 4, tension: .25, spanGaps: 3600 * 1000 * 1.5 },
+        { label: "Range low", data: low, borderColor: "rgba(228,138,11,.35)", borderWidth: 1, pointRadius: 0, fill: false, tension: .25 },
+        { label: "Range high", data: high, borderColor: "rgba(228,138,11,.35)", borderWidth: 1, pointRadius: 0, fill: "-1", backgroundColor: "rgba(228,138,11,.16)", tension: .25 },
+        { label: "Forecast", data: mid, borderColor: sun, backgroundColor: sun, borderWidth: 2.5, pointRadius: ctx => ctx.dataIndex === 0 && join.length ? 0 : 3.5, tension: .25 },
+        { label: "Earlier 1-hour forecast", data: earlier, showLine: false, borderColor: sun, backgroundColor: "#fff", borderWidth: 2, pointRadius: 3.5 }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false, parsing: true,
+        interaction: { mode: "nearest", axis: "x", intersect: false },
+        scales: {
+          x: { type: "linear", min: xmin, max: xmax, grid: { color: "#eceee9" },
+               ticks: { stepSize: 6 * 3600 * 1000, color: "#66707a", maxRotation: 0, autoSkip: false,
+                        callback: v => { const t = new Date(v); return t.getUTCHours() === 0 ? t.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" }) : pad(t.getUTCHours()) + ":00"; } },
+               afterBuildTicks: ax => { const s = (ax.chart.width < 600 ? 12 : 6) * 3600 * 1000, first = Math.ceil(ax.min / s) * s; ax.ticks = []; for (let v = first; v <= ax.max; v += s) ax.ticks.push({ value: v }); } },
+          y: { beginAtZero: true, grid: { color: "#eceee9" }, ticks: { color: "#66707a" }, title: { display: true, text: "kWh per hour", color: "#66707a" } }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            filter: i => i.dataset.label !== "Range low" && i.dataset.label !== "Range high",
+            callbacks: {
+              title: items => { const t = new Date(items[0].parsed.x - HALF); return `${pad(t.getUTCHours())}:00–${pad((t.getUTCHours() + 1) % 24)}:00 IST`; },
+              label: i => `${i.dataset.label}: ${fmt(i.parsed.y)} kWh`
+            }
+          }
+        }
+      },
+      plugins: [nowLine]
+    };
+    if (chart) chart.destroy();
+    chart = new Chart($("chart"), cfg);
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(DATA_URL + "?t=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      renderStatus(d); renderCards(d); renderSky(d); renderTrack(d); renderChart(d);
+      $("foot").textContent = `Forecast issued from data up to ${d.data_until_ist.replace("T", " ")} IST · sky data: ${d.sky_source}`;
+    } catch (e) {
+      $("dot").className = "dot bad";
+      $("statusText").textContent = "Could not load the forecast data (" + e.message + ")";
+    }
+  }
+  load();
+  setInterval(load, REFRESH_MS);
+})();
+</script>
+</body>
