@@ -217,6 +217,7 @@ python src/test_accuracy.py                                    # today so far (l
 python src/test_accuracy.py --date 2026-12-20                  # one whole day
 python src/test_accuracy.py --date 2026-12-15 --to 2026-12-20  # several days
 python src/test_accuracy.py --year 2026                        # 1 Jan 2026 to today
+python src/test_accuracy.py --year 2026 --source cams          # CAMS + ERA5, as in training
 python src/test_accuracy.py --date 2025-07-10 --source stored  # stored data, no internet
 ```
 For every daylight hour of those days it makes the forecasts the model would have made 1-4
@@ -236,6 +237,13 @@ accuracy_<dates>_daily.csv, accuracy_<dates>_monthly.csv and accuracy_<dates>.pn
 Live data needs internet and no key; older dates use Open-Meteo's archive of past forecasts.
 Check: `--year 2025 --source stored` reproduces the 2025 test results (1 h error 31.1 kWh).
 With --source stored, only 2024 and 2025 are a fair test (2017-2023 trained the model).
+
+Which data to test with:
+- `--source cams` (best for past days): CAMS sunlight + ERA5 weather, the same data types the
+  model was trained on, with no gaps; about 2 days behind today. Needs `$env:SODA_EMAIL`.
+- `--source live` (default): the live Open-Meteo satellite feed the dashboard would use. For
+  Pilani this is EUMETSAT IODC only, and it has long gaps in May-July 2026 (35-40% of
+  daylight hours missing; check with `python src/check_live_data.py --date 2026-06-10`).
 (`src/live_backtest.py` is the older version of this: last 3 days only.)
 
 ## Things to know

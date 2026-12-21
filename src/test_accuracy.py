@@ -6,6 +6,7 @@ or today so far, and report how accurate it was.
     python src/test_accuracy.py --date 2026-12-20                 # one whole day
     python src/test_accuracy.py --date 2026-12-15 --to 2026-12-20 # several days
     python src/test_accuracy.py --year 2026                       # 1 Jan 2026 to today
+    python src/test_accuracy.py --year 2026 --source cams         # same data type as training
     python src/test_accuracy.py --date 2025-07-10 --source stored # stored 2017-2025 data, offline
 
 How it works: for every daylight hour of the chosen days, it makes the forecasts the model
@@ -17,6 +18,11 @@ Data:
   live    Open-Meteo Satellite Radiation API (sunlight, calibrated to the training level by
           models/live_satellite_factors.csv) + Open-Meteo weather (recent months from the
           Forecast API, older ones from the Historical Forecast API). Internet, no key.
+  cams    CAMS Radiation Service 15-minute sunlight (the source of the 2020-2025 training and
+          test data, scaled to NASA with the same monthly factors) + ERA5 weather from the
+          Open-Meteo archive (as in training). Complete days, about 2 days behind today.
+          Needs a free SoDa account: $env:SODA_EMAIL = "your email". Best for testing past days:
+          the live satellite feed (IODC) has long gaps in May-July 2026.
   stored  data/processed/pilani_hourly.csv (2017-2025). 2017-2023 were used for training, so
           only 2024 and 2025 days are a fair test there.
 
@@ -37,6 +43,7 @@ Output (reports/accuracy/, uploaded to GitHub with the code):
 "Actual" is the satellite estimate of the plant's energy, not the plant meter.
 """
 import argparse
+import os
 
 import numpy as np
 import pandas as pd
@@ -45,6 +52,7 @@ import forecast_lib as fl
 import live_forecast as lf
 
 FORECAST_API = "https://api.open-meteo.com/v1/forecast"
+ARCHIVE_API = "https://archive-api.open-meteo.com/v1/archive"         # ERA5, as in training
 HISTORICAL_FORECAST_API = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 LEAD_DAYS = 2          # days of data before each test period, for the 24-hour lag inputs
 CHUNK_DAYS = 31        # long periods are downloaded and tested this many days at a time
@@ -75,6 +83,38 @@ def live_table(cfg: dict, first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFra
     return fetch_weather(cfg, start, last).join(lf.fetch_satellite(cfg, start, last), how="left")
 
 
+# ------------------------------------------------- CAMS + ERA5 (training-type data)
+def cams_table(cfg: dict, first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
+    """Same kind of data as the training table: CAMS 15-minute sunlight scaled to NASA with the
+    monthly factors from build_master_dataset.py, hourly mean/min/max/spread, and ERA5 weather."""
+    from fetch_cams_15min import fetch as fetch_cams
+    email = os.environ.get("SODA_EMAIL")
+    if not email:
+        raise SystemExit('Set your SoDa email first:  $env:SODA_EMAIL = "your registered email"')
+    start = first - pd.Timedelta(days=LEAD_DAYS)
+    cams = fetch_cams(f"{start:%Y-%m-%d}", f"{last:%Y-%m-%d}", email)
+    f = pd.read_csv(fl.ROOT / "data" / "processed" / "satellite_correction_factors.csv")
+    factor = dict(zip(f.loc[f["source"] == "cams", "month"], f.loc[f["source"] == "cams", "factor"]))
+    ghi = cams["ghi"] * cams.index.month.map(lambda m: factor.get(m, 1.0)).to_numpy()
+    g = ghi.resample("h")
+    sat = pd.DataFrame({"ghi_sat": g.mean(), "ghi_sat_min15": g.min(),
+                        "ghi_sat_max15": g.max(), "ghi_sat_std15": g.std()})
+    sat[g.count() < 4] = np.nan                              # CAMS is regular: 4 values an hour
+
+    s = cfg["site"]
+    params = {"latitude": s["latitude"], "longitude": s["longitude"], "timezone": lf.TZ,
+              "hourly": ",".join(fl.NOW_COLUMNS),
+              "start_date": f"{start:%Y-%m-%d}", "end_date": f"{last:%Y-%m-%d}"}
+    js = lf.get_json(ARCHIVE_API, params)
+    wx = pd.DataFrame(js["hourly"])
+    wx.index = pd.to_datetime(wx.pop("time"))
+    wx = wx.astype(float)
+    wx["precipitation"] = wx["precipitation"].shift(-1, freq="h").reindex(wx.index)
+    if wx["cloud_cover"].isna().any():                       # last few days: ERA5 not ready yet
+        wx = wx.fillna(fetch_weather(cfg, start, last))
+    return wx.join(sat, how="outer")
+
+
 def stored_table(first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
     global _STORED
     if _STORED is None:
@@ -84,7 +124,12 @@ def stored_table(first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
 
 def test_period(first, last, source, cfg, info, boosters, now) -> pd.DataFrame:
     """All checked forecasts whose target hour falls between first and last (whole days)."""
-    df = stored_table(first, last) if source == "stored" else live_table(cfg, first, last)
+    if source == "stored":
+        df = stored_table(first, last)
+    elif source == "cams":
+        df = cams_table(cfg, first, last)
+    else:
+        df = live_table(cfg, first, last)
     idx = pd.date_range(first - pd.Timedelta(days=LEAD_DAYS), last + pd.Timedelta(hours=23), freq="h")
     df = fl.add_clear_sky(df.reindex(idx), cfg)
     df.loc[df.index + pd.Timedelta(hours=1) > now, ["ghi_sat", "csi"]] = np.nan   # not finished yet
@@ -225,8 +270,9 @@ def main():
     ap.add_argument("--date", help="first day to test, YYYY-MM-DD (default: today)")
     ap.add_argument("--to", help="last day to test, YYYY-MM-DD (default: same as --date)")
     ap.add_argument("--year", type=int, help="test a whole year (up to today), e.g. 2026")
-    ap.add_argument("--source", choices=["live", "stored"], default="live",
-                    help="live = Open-Meteo data (default); stored = data/processed (2017-2025)")
+    ap.add_argument("--source", choices=["live", "cams", "stored"], default="live",
+                    help="live = Open-Meteo live satellite (default); cams = CAMS + ERA5, the "
+                         "training data type; stored = data/processed (2017-2025)")
     args = ap.parse_args()
 
     now = pd.Timestamp.now(tz=lf.TZ).tz_localize(None)
@@ -237,6 +283,9 @@ def main():
         first = pd.Timestamp(args.date) if args.date else now.normalize()
         last = pd.Timestamp(args.to) if args.to else first
     last = min(last, now.normalize())
+    if args.source == "cams" and last > now.normalize() - pd.Timedelta(days=2):
+        last = now.normalize() - pd.Timedelta(days=2)
+        print(f"CAMS data is about 2 days behind: testing up to {last:%d %b %Y}.")
     if last < first:
         raise SystemExit("Check the dates: --to must be on or after --date, and not in the future.")
 
@@ -270,7 +319,9 @@ def main():
 
     period = f"{first:%d %b %Y}" + (f" to {last:%d %b %Y}" if last > first else "")
     partial = " (so far)" if last == now.normalize() else ""
-    source = "live (Open-Meteo satellite + weather)" if args.source == "live" else "stored satellite data"
+    source = {"live": "live (Open-Meteo IODC satellite + weather)",
+              "cams": "CAMS satellite + ERA5 weather (training data type)",
+              "stored": "stored satellite data"}[args.source]
     calibrated = lf.FACTORS_FILE.exists() if args.source == "live" else True
     print(f"\nAccuracy test: {period}{partial} · {days} days with data")
     if covered[1]:
