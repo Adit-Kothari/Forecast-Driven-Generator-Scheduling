@@ -219,19 +219,23 @@ def forecast_at(df: pd.DataFrame, issued: pd.Timestamp, cfg: dict, info: dict, b
     return out
 
 
-def hindcast(df: pd.DataFrame, cfg: dict, info: dict, boosters: dict) -> pd.DataFrame:
+def hindcast(df: pd.DataFrame, cfg: dict, info: dict, boosters: dict, truth: pd.Series = None) -> pd.DataFrame:
     """Forecasts for every hour of df, for every horizon, whose target hour has a known
     actual value: what the model WOULD have said at each issue hour, using only data up to
     that hour (make_features never looks ahead), next to what then happened.
 
     df: hourly table after add_clear_sky(). Returns one row per (issue hour, horizon) with
     low / forecast / high energy, the smart-persistence forecast, clear-sky and actual energy (kWh).
+    truth: the sunlight to score against (default: df's ghi_sat). Pass it when df's inputs have
+    been gap-filled from another source, so forecasts are only scored on measured hours.
     """
     q_low, _, q_high = cfg["forecast"]["quantiles"]
     min_clear = cfg["forecast"]["min_clear_sky_wm2"]
     parts = []
     for h in cfg["forecast"]["horizons_hours"]:
         f = make_features(df, h, min_clear)
+        if truth is not None:
+            f["target_ghi"] = truth.shift(-h).reindex(f.index)
         f = f[f["target_ghi"].notna()]
         if f.empty:
             continue

@@ -246,6 +246,25 @@ Which data to test with:
   daylight hours missing; check with `python src/check_live_data.py --date 2026-06-10`).
 (`src/live_backtest.py` is the older version of this: last 3 days only.)
 
+## Live corrections (fitted from 2026 data)
+The live feed (EUMETSAT IODC via Open-Meteo) differs from the CAMS data the model was trained
+on, so three corrections are applied to live data only:
+1. **Shape through the day** - `models/live_hour_factors.csv`, one factor per month and hour.
+   Live reads up to 2x too high at 06:00-08:00 and 6-18% too low at midday, consistent with a
+   15-30 minute time offset. Fitted on 2026 live vs CAMS; on months not used for fitting it
+   cuts the live-vs-CAMS difference from 73 to 56 kWh per hour.
+   Refit: `python src/test_accuracy.py --year 2026 --raw`, then `python src/calibrate_live_by_hour.py`
+2. **Gaps** - missing satellite hours are filled with the weather model's sunlight for the
+   model's inputs only (never as "actual"), and marked. In normal running only gaps before the
+   latest satellite hour are filled; after more than 3 h without satellite data, all recent hours.
+3. **Range** - `models/live_range_adjust.json` widens the 10-90% range so it holds about 80% on
+   live data. Fit: `python src/test_accuracy.py --year 2026 --raw-range`, then
+   `python src/calibrate_live_range.py`, then check with `python src/test_accuracy.py --year 2026`.
+
+Each fit must use results without that correction (`--raw`, `--raw-range`), or corrections
+would stack. Result files are named `*_liveraw`, `*_norange`, plain (all corrections), `*_cams`
+and `*_stored`.
+
 ## Things to know
 - A few days is a small sample: test cloudy, foggy and dusty days too before quoting an accuracy.
 - "Actual" is the satellite estimate, not the plant meter.
@@ -408,6 +427,9 @@ src/live_forecast.py      downloads live data and makes the current forecast
 src/calibrate_live_satellite.py  scales the live satellite feed to the training level
 src/test_accuracy.py      accuracy test for any day or range of days (live or stored data)
 src/live_backtest.py      older quick test: last 3 days of live data
+src/calibrate_live_by_hour.py  month x hour correction of the live feed (from live vs CAMS)
+src/calibrate_live_range.py    widens the range for live data to hold about 80%
+src/check_live_data.py    shows, hour by hour, which satellite data exists for a day
 src/fetch_*.py            download scripts
 ```
 

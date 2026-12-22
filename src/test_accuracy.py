@@ -7,6 +7,7 @@ or today so far, and report how accurate it was.
     python src/test_accuracy.py --date 2026-12-15 --to 2026-12-20 # several days
     python src/test_accuracy.py --year 2026                       # 1 Jan 2026 to today
     python src/test_accuracy.py --year 2026 --source cams         # same data type as training
+    python src/test_accuracy.py --year 2026 --raw                 # live, no live corrections
     python src/test_accuracy.py --date 2025-07-10 --source stored # stored 2017-2025 data, offline
 
 How it works: for every daylight hour of the chosen days, it makes the forecasts the model
@@ -65,7 +66,7 @@ def fetch_weather(cfg: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataF
     the Historical Forecast API (same variables, stored model runs)."""
     s = cfg["site"]
     params = {"latitude": s["latitude"], "longitude": s["longitude"], "timezone": lf.TZ,
-              "hourly": ",".join(fl.NOW_COLUMNS),
+              "hourly": ",".join(fl.NOW_COLUMNS + ["shortwave_radiation"]),
               "start_date": start.strftime("%Y-%m-%d"), "end_date": end.strftime("%Y-%m-%d")}
     try:
         js = lf.get_json(FORECAST_API, params)
@@ -73,9 +74,11 @@ def fetch_weather(cfg: dict, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataF
         js = lf.get_json(HISTORICAL_FORECAST_API, params)
     wx = pd.DataFrame(js["hourly"])
     wx.index = pd.to_datetime(wx.pop("time"))
-    # Rain is a total over the PRECEDING hour: label it by the hour's start, as in training
-    wx["precipitation"] = wx["precipitation"].shift(-1, freq="h").reindex(wx.index)
-    return wx.astype(float)
+    # Rain and sunlight are totals / averages over the PRECEDING hour: label them by the hour's
+    # start, as in training. The weather model's sunlight fills satellite gaps (inputs only).
+    for col in ["precipitation", "shortwave_radiation"]:
+        wx[col] = wx[col].shift(-1, freq="h").reindex(wx.index)
+    return wx.rename(columns={"shortwave_radiation": "ghi_model"}).astype(float)
 
 
 def live_table(cfg: dict, first: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
@@ -131,12 +134,16 @@ def test_period(first, last, source, cfg, info, boosters, now) -> pd.DataFrame:
     else:
         df = live_table(cfg, first, last)
     idx = pd.date_range(first - pd.Timedelta(days=LEAD_DAYS), last + pd.Timedelta(hours=23), freq="h")
-    df = fl.add_clear_sky(df.reindex(idx), cfg)
-    df.loc[df.index + pd.Timedelta(hours=1) > now, ["ghi_sat", "csi"]] = np.nan   # not finished yet
+    df = df.reindex(idx)
+    df.loc[df.index + pd.Timedelta(hours=1) > now, "ghi_sat"] = np.nan          # not finished yet
+    truth = df["ghi_sat"].copy()                   # forecasts are scored on measured hours only
+    if source == "live":
+        df = lf.fill_sky_gaps(df, now, fill_all=True)                           # inputs only
+    df = fl.add_clear_sky(df, cfg)
     days = (df.index >= first) & (df.index < last + pd.Timedelta(days=1)) & (df.index + pd.Timedelta(hours=1) <= now)
     daylight = days & (df["clear_ghi"] > cfg["forecast"]["min_clear_sky_wm2"])
-    coverage = (int((daylight & df["ghi_sat"].notna()).sum()), int(daylight.sum()))
-    res = fl.hindcast(df, cfg, info, boosters)
+    coverage = (int((daylight & truth.notna()).sum()), int(daylight.sum()))
+    res = fl.hindcast(df, cfg, info, boosters, truth=truth)
     if not res.empty:
         res = res[(res["target_ist"] >= first) & (res["target_ist"] < last + pd.Timedelta(days=1))]
     return res, coverage
@@ -273,6 +280,12 @@ def main():
     ap.add_argument("--source", choices=["live", "cams", "stored"], default="live",
                     help="live = Open-Meteo live satellite (default); cams = CAMS + ERA5, the "
                          "training data type; stored = data/processed (2017-2025)")
+    ap.add_argument("--raw", action="store_true",
+                    help="live: no hour-of-day calibration and no range adjustment "
+                         "(input for calibrate_live_by_hour.py); saved as *_liveraw")
+    ap.add_argument("--raw-range", action="store_true",
+                    help="live: hour calibration on, range adjustment off "
+                         "(input for calibrate_live_range.py); saved as *_norange")
     args = ap.parse_args()
 
     now = pd.Timestamp.now(tz=lf.TZ).tz_localize(None)
@@ -291,6 +304,10 @@ def main():
 
     cfg = fl.load_config()
     info, boosters = fl.load_models(cfg)
+    if args.raw:
+        lf.USE_HOUR_FACTORS = False
+    if args.source == "live" and not (args.raw or args.raw_range) and lf.apply_live_range_adjust(info):
+        print("Live range adjustment applied (models/live_range_adjust.json).")
     if args.source == "stored" and last.year <= 2023:
         print("Note: 2017-2023 trained the model, so these days are not a fair test.")
 
@@ -322,7 +339,8 @@ def main():
     source = {"live": "live (Open-Meteo IODC satellite + weather)",
               "cams": "CAMS satellite + ERA5 weather (training data type)",
               "stored": "stored satellite data"}[args.source]
-    calibrated = lf.FACTORS_FILE.exists() if args.source == "live" else True
+    calibrated = (f"monthly {lf.FACTORS_FILE.exists()}, by hour {lf.HOUR_FACTORS_FILE.exists() and not args.raw}"
+                  if args.source == "live" else True)
     print(f"\nAccuracy test: {period}{partial} · {days} days with data")
     if covered[1]:
         share = 100 * covered[0] / covered[1]
@@ -359,6 +377,10 @@ def main():
     tag = first.strftime("%Y-%m-%d") + (f"_to_{last:%Y-%m-%d}" if last > first else "")
     if args.source != "live":
         tag += f"_{args.source}"                       # keep live and CAMS results apart
+    elif args.raw:
+        tag += "_liveraw"
+    elif args.raw_range:
+        tag += "_norange"
     out = fl.REPORTS / "accuracy"
     out.mkdir(parents=True, exist_ok=True)
     res.round({c: 1 for c in res.select_dtypes("number").columns}).to_csv(out / f"accuracy_{tag}.csv", index=False)

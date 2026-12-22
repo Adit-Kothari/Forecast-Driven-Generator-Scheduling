@@ -33,6 +33,9 @@ import forecast_lib as fl
 SAT_URL = "https://satellite-api.open-meteo.com/v1/archive"
 WX_URL = "https://api.open-meteo.com/v1/forecast"
 FACTORS_FILE = fl.MODELS / "live_satellite_factors.csv"
+HOUR_FACTORS_FILE = fl.MODELS / "live_hour_factors.csv"      # calibrate_live_by_hour.py
+RANGE_ADJUST_FILE = fl.MODELS / "live_range_adjust.json"     # calibrate_live_range.py
+MAX_WAIT_HOURS = 3       # satellite later than this = outage: fill recent hours from the weather model
 DEFAULT_OUT = fl.ROOT / "data" / "live" / "dashboard"
 TZ = "Asia/Kolkata"
 PAST_DAYS = 3            # enough for the 24-hour lag feature and the 36-hour chart
@@ -124,11 +127,77 @@ def live_factors() -> dict:
     return _FACTORS
 
 
+_HOUR_FACTORS = None
+USE_HOUR_FACTORS = True       # test_accuracy.py --raw switches this off
+
+
+def hour_factors() -> dict:
+    """Correction by (month, hour of day) on top of the monthly factors, so the live feed has
+    the same shape through the day as the CAMS data the model was trained on
+    (made by calibrate_live_by_hour.py). Without the file the factor is 1."""
+    global _HOUR_FACTORS
+    if not USE_HOUR_FACTORS:
+        return {}
+    if _HOUR_FACTORS is None:
+        if HOUR_FACTORS_FILE.exists():
+            f = pd.read_csv(HOUR_FACTORS_FILE)
+            _HOUR_FACTORS = {(int(m), int(h)): float(v) for m, h, v in zip(f["month"], f["hour"], f["factor"])}
+        else:
+            _HOUR_FACTORS = {}
+    return _HOUR_FACTORS
+
+
+def apply_live_range_adjust(info: dict) -> bool:
+    """Widen (or narrow) the 10-90% range for live data by the amounts calibrate_live_range.py
+    found, so the range holds the actual value about 80% of the time on the live feed too.
+    Horizons beyond the calibrated ones use the longest calibrated horizon's amount."""
+    if not RANGE_ADJUST_FILE.exists():
+        return False
+    extra = {int(k): float(v) for k, v in json.loads(RANGE_ADJUST_FILE.read_text()).items()}
+    longest = max(extra)
+    for key, model in info["models"].items():
+        h = int(key.lstrip("h"))
+        model["range_calibration_delta"] = max(0.0, model["range_calibration_delta"] + extra.get(h, extra[longest]))
+    return True
+
+
+def fill_sky_gaps(df: pd.DataFrame, now: pd.Timestamp, fill_all: bool = False) -> pd.DataFrame:
+    """Fill missing satellite hours with the weather model's sunlight (column ghi_model) and
+    mark them in sky_from_model. The satellite feed for Pilani (IODC) has long gaps, e.g. 35-40%
+    of daylight hours in May-July 2026.
+
+    Normal case: only gaps BEFORE the latest satellite hour are filled; the latest hours are
+    just delayed (up to about 2 h), and the forecast waits for them by using a longer horizon.
+    Outage (no satellite hour for more than MAX_WAIT_HOURS) or fill_all: every finished hour
+    without satellite data is filled. Within-hour spread stays empty for filled hours.
+    """
+    df = df.copy()
+    df["sky_from_model"] = False
+    if "ghi_model" not in df:
+        return df
+    finished = df.index + pd.Timedelta(hours=1) <= now
+    measured = df["ghi_sat"].notna() & finished
+    if fill_all or not measured.any():
+        allowed = finished
+    else:
+        last = df.index[measured].max()
+        outage = now - (last + pd.Timedelta(hours=1)) > pd.Timedelta(hours=MAX_WAIT_HOURS)
+        allowed = finished if outage else (df.index < last)
+    gap = df["ghi_sat"].isna() & df["ghi_model"].notna() & allowed
+    df.loc[gap, "ghi_sat"] = df.loc[gap, "ghi_model"]
+    df.loc[gap, "sky_from_model"] = True
+    return df
+
+
 def satellite_hourly(hourly: pd.Series, native: pd.Series, factors: dict) -> pd.DataFrame:
     """Hourly table from Open-Meteo's hourly values (end-labelled) and native 10/15-min values.
-    See fetch_satellite() for why the two are combined this way."""
+    See fetch_satellite() for why the two are combined this way. Values are scaled by the
+    monthly factor and the (month, hour) factor."""
+    by_hour = hour_factors()
+
     def scale(values: pd.Series, period_start: pd.DatetimeIndex) -> pd.Series:
-        return values * period_start.month.map(lambda m: factors.get(m, 1.0)).to_numpy()
+        f = [factors.get(m, 1.0) * by_hour.get((m, h), 1.0) for m, h in zip(period_start.month, period_start.hour)]
+        return values * np.asarray(f, dtype=float)
 
     hourly = hourly.copy()
     hourly.index = hourly.index - pd.Timedelta(hours=1)          # end label -> start label
@@ -154,7 +223,8 @@ def live_table(cfg: dict, now: pd.Timestamp):
     meta = {"mode": "live", "calibrated": FACTORS_FILE.exists()}
     try:
         hourly = fetch_satellite(cfg, now - pd.Timedelta(days=PAST_DAYS), now)
-        meta.update(sky_source="satellite (Open-Meteo Satellite Radiation API)", satellite_step_min=None)
+        meta.update(sky_source="satellite (Open-Meteo Satellite Radiation API)", satellite_step_min=None,
+                    hour_calibrated=HOUR_FACTORS_FILE.exists())
     except Exception as e:                                 # keep the dashboard alive
         print(f"Satellite data unavailable ({e}); using the weather model's sunlight instead.")
         hourly = pd.DataFrame({"ghi_sat": wx["ghi_model"]})
@@ -278,7 +348,18 @@ def main():
     # One row per hour from 3 days ago to 24 hours ahead. Future rows carry no measurements;
     # they are only there so pvlib can give clear-sky sunlight for the target hours.
     idx = pd.date_range(now.floor("D") - pd.Timedelta(days=PAST_DAYS), now.floor("h") + pd.Timedelta(hours=24), freq="h")
-    df = fl.add_clear_sky(df.reindex(idx), cfg)
+    df = df.reindex(idx)
+    truth = df["ghi_sat"].where(df.index + pd.Timedelta(hours=1) <= now)   # measured sunlight only
+    if meta["mode"] == "live" and meta["sky_source"].startswith("satellite"):
+        df = fill_sky_gaps(df, now)
+        filled = int(df.loc[df.index >= now - pd.Timedelta(hours=36), "sky_from_model"].sum())
+        if filled:
+            print(f"{filled} hour(s) in the last 36 h had no satellite data: filled from the weather model.")
+    else:
+        df["sky_from_model"] = False
+    df = fl.add_clear_sky(df, cfg)
+    if meta["mode"] == "live":
+        meta["range_adjusted"] = apply_live_range_adjust(info)
 
     seen = df.index[df["ghi_sat"].notna() & (df.index + pd.Timedelta(hours=1) <= now)]
     if seen.empty:
@@ -314,12 +395,12 @@ def main():
         forecasts.append(item)
 
     # Actual (satellite) and clear-sky energy for every hour, for the chart and the history
-    actual_kwh = pd.Series(fl.energy_kwh(df["ghi_sat"], cfg), index=df.index).where(df["ghi_sat"].notna())
+    actual_kwh = pd.Series(fl.energy_kwh(truth.fillna(0), cfg), index=df.index).where(truth.notna())
     clear_kwh = pd.Series(fl.energy_kwh(df["clear_ghi"], cfg), index=df.index)
     last_target = results[-1]["target_ist"] if results else issued
     window = df.loc[issued - pd.Timedelta(hours=35): last_target].index
-    series = [{"t": t.strftime(FMT), "actual_kwh": clean(actual_kwh[t]), "clear_kwh": clean(clear_kwh[t])}
-              for t in window]
+    series = [{"t": t.strftime(FMT), "actual_kwh": clean(actual_kwh[t]), "clear_kwh": clean(clear_kwh[t]),
+               "sky_from_model": bool(df.loc[t, "sky_from_model"])} for t in window]
 
     hist = update_history(out / "history.csv", new_hist, actual_kwh, now)
 
@@ -337,6 +418,7 @@ def main():
         "data_delay_min": int((now - data_until) / pd.Timedelta("1min")),
         "stale": bool(now - data_until > pd.Timedelta(hours=3)),
         **meta,
+        "latest_hour_from_model": bool(w["sky_from_model"]),
         "now": {"csi": clean(w["csi"]), "cloud_cover": clean(w["cloud_cover"]),
                 "cloud_cover_low": clean(w["cloud_cover_low"]),
                 "temperature_2m": clean(w["temperature_2m"]),
