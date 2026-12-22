@@ -357,6 +357,8 @@ def main():
             print(hour_by_hour(res).to_string(index=False))
 
     tag = first.strftime("%Y-%m-%d") + (f"_to_{last:%Y-%m-%d}" if last > first else "")
+    if args.source != "live":
+        tag += f"_{args.source}"                       # keep live and CAMS results apart
     out = fl.REPORTS / "accuracy"
     out.mkdir(parents=True, exist_ok=True)
     res.round({c: 1 for c in res.select_dtypes("number").columns}).to_csv(out / f"accuracy_{tag}.csv", index=False)

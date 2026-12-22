@@ -1,0 +1,2 @@
+date,hours,actual kWh,sky,forecast 1h kWh,diff 1h %,forecast 2h kWh,diff 2h %,forecast 3h kWh,diff 3h %,forecast 4h kWh,diff 4h %
+2025-07-10,13,2547.0,cloudy / dusty,2650.2,4.1,2741.1,7.6,3016.2,18.4,3241.7,27.3
